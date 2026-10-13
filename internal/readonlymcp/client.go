@@ -30,31 +30,19 @@ func ConfigFromEnvironment() (*Client, error) {
 	return NewClient(os.Getenv("KUBEORCH_CORE_URL"), os.Getenv("KUBEORCH_API_TOKEN"), os.Getenv("KUBEORCH_API_TOKEN_FILE"))
 }
 func NewClient(rawURL, token, tokenFile string) (*Client, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u == nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(rawURL, "\r\n") || (u.Path != "" && u.Path != "/" && u.Path != "/v1/api" && u.Path != "/v1/api/") {
-		return nil, errConfig
-	}
-	ip := net.ParseIP(u.Hostname())
-	loopback := ip != nil && ip.IsLoopback() || strings.EqualFold(u.Hostname(), "localhost")
-	if u.Scheme != "https" && (u.Scheme != "http" || !loopback) {
-		return nil, errConfig
+	u, err := validatedOrigin(rawURL)
+	if err != nil {
+		return nil, err
 	}
 	if (token == "") == (tokenFile == "") {
 		return nil, errConfig
 	}
-	transport := &http.Transport{Proxy: nil, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxIdleConnsPerHost: 4}
-	if u.Scheme == "http" && strings.EqualFold(u.Hostname(), "localhost") {
-		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			_, port, err := net.SplitHostPort(address)
-			if err != nil {
-				return nil, errConfig
-			}
-			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
-		}
-	}
+	transport := coreTransport(u)
 	u.Path = "/v1/api"
 	u.RawPath = ""
-	c := &Client{base: u, http: &http.Client{Transport: transport, Timeout: RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("core redirects are disabled") }}, token: token, tokenFile: tokenFile}
+	c := &Client{base: u, token: token, tokenFile: tokenFile,
+		http: &http.Client{Transport: transport, Timeout: RequestTimeout, CheckRedirect: rejectRedirect}}
+
 	if _, err = c.credential(); err != nil {
 		return nil, err
 	}
@@ -161,4 +149,41 @@ func scrubCredential(value any, token string) {
 			}
 		}
 	}
+}
+
+func validatedOrigin(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u == nil {
+		return nil, errConfig
+	}
+	if !allChecks(u.Hostname() != "", u.User == nil, u.RawQuery == "", u.Fragment == "", !strings.ContainsAny(raw, "\r\n"),
+		stringsContains([]string{"", "/", "/v1/api", "/v1/api/"}, u.Path)) {
+		return nil, errConfig
+	}
+	ip := net.ParseIP(u.Hostname())
+	loopback := ip != nil && ip.IsLoopback() || strings.EqualFold(u.Hostname(), "localhost")
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopback) {
+		return nil, errConfig
+	}
+	return u, nil
+}
+func rejectRedirect(*http.Request, []*http.Request) error {
+	return errors.New("core redirects are disabled")
+}
+func coreTransport(u *url.URL) *http.Transport {
+	transport := &http.Transport{Proxy: nil,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		MaxIdleConnsPerHost:   4}
+	if u.Scheme == "http" && strings.EqualFold(u.Hostname(), "localhost") {
+		transport.DialContext = loopbackDial
+	}
+	return transport
+}
+func loopbackDial(ctx context.Context, network, address string) (net.Conn, error) {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, errConfig
+	}
+	return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
 }

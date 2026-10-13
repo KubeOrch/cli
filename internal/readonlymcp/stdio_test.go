@@ -22,7 +22,7 @@ import (
 // A helper subprocess runs the same SDK stdio transport as orchcli mcp without
 // invoking legacy CLI setup side effects or sharing in-memory transports.
 func TestMCPServerProcess(t *testing.T) {
-	if os.Getenv("ORCHCLI_MCP_TEST_HELPER") != "1" {
+	if os.Getenv("ORCHCLI_MCP_TEST_HELPER") != fixtureLiteral1 {
 		return
 	}
 	client, err := ConfigFromEnvironment()
@@ -56,7 +56,7 @@ func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 	command := helperCommand(t, server.URL, fixtureToken)
 	var diagnostics bytes.Buffer
 	command.Stderr = &diagnostics
-	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: fixtureLiteral1}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
@@ -70,8 +70,8 @@ func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 		require.NotContains(t, tool.Name, "exec")
 		require.NotContains(t, tool.Name, "apply")
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{}})
-	require.NoError(t, err)
+	result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{}})
+	require.NoError(t, callErr)
 	require.False(t, result.IsError)
 	encoded, _ := json.Marshal(result)
 	require.Contains(t, string(encoded), "untrusted workspace")
@@ -176,13 +176,13 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	// Mint a disposable explicitly read-only credential through the actual Core API.
 	fixtureURL := strings.TrimSuffix(os.Getenv("MCP_TEST_CORE_URL"), "/")
 	scopes := []string{"environments:read", "applications:read", "clusters:read", "resources:read"}
-	if os.Getenv("MCP_TEST_CONTEXT") == "1" {
+	if os.Getenv("MCP_TEST_CONTEXT") == fixtureLiteral1 {
 		scopes = append(scopes, "context:read", "insights:read")
 	}
 	requestBody, _ := json.Marshal(map[string]any{keyName: "MCP stdio acceptance", "scopes": scopes, "environmentIds": []string{fixture.EnvironmentAllowed}, "namespaces": []string{fixture.AgentAllowed.Registration.Namespace}, "expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
 	createRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fixtureURL+"/v1/api/workspaces/"+fixture.WorkspaceA+"/api-tokens", bytes.NewReader(requestBody))
 	require.NoError(t, err)
-	createRequest.Header.Set(keyAuthorization, "Bearer "+fixture.Restricted.Token)
+	createRequest.Header.Set(keyAuthorization, fixtureLiteralBearer+fixture.Restricted.Token)
 	createRequest.Header.Set("Content-Type", "application/json")
 	created, err := http.DefaultClient.Do(createRequest)
 	require.NoError(t, err)
@@ -197,11 +197,11 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	require.NoError(t, json.NewDecoder(created.Body).Decode(&credential))
 	require.NotEmpty(t, credential.Secret)
 	revoke := func() {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fixtureURL+"/v1/api/workspaces/"+fixture.WorkspaceA+"/api-tokens/"+credential.Token.ID+"/revoke", nil)
-		require.NoError(t, err)
-		request.Header.Set(keyAuthorization, "Bearer "+fixture.Restricted.Token)
-		response, err := http.DefaultClient.Do(request)
-		require.NoError(t, err)
+		request, requestErr := http.NewRequestWithContext(t.Context(), http.MethodPost, fixtureURL+"/v1/api/workspaces/"+fixture.WorkspaceA+"/api-tokens/"+credential.Token.ID+"/revoke", nil)
+		require.NoError(t, requestErr)
+		request.Header.Set(keyAuthorization, fixtureLiteralBearer+fixture.Restricted.Token)
+		response, responseErr := http.DefaultClient.Do(request)
+		require.NoError(t, responseErr)
 		response.Body.Close()
 		require.Equal(t, http.StatusNoContent, response.StatusCode)
 	}
@@ -219,7 +219,7 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	command.Stderr = &diagnostics
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "live-fixture", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "live-fixture", Version: fixtureLiteral1}, nil)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
 	require.NoError(t, err)
 	defer session.Close()
@@ -227,21 +227,21 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tools.Tools, 12)
 	for _, test := range []struct {
-		name   string
 		args   map[string]any
+		name   string
 		denied bool
-	}{{keyKubeorchlistenvironments, map[string]any{keyWorkspaceID: fixture.WorkspaceA}, false}, {keyKubeorchgetapplication, map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationAllowed}, false}, {keyKubeorchgetapplication, map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationDenied}, true}, {keyKubeorchlistenvironments, map[string]any{keyWorkspaceID: fixture.WorkspaceB}, true}, {"kubeorch_list_clusters", map[string]any{keyWorkspaceID: fixture.WorkspaceA}, false}} {
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: test.name, Arguments: test.args})
-		require.NoError(t, err)
+	}{{name: keyKubeorchlistenvironments, args: map[string]any{keyWorkspaceID: fixture.WorkspaceA}, denied: false}, {name: keyKubeorchgetapplication, args: map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationAllowed}, denied: false}, {name: keyKubeorchgetapplication, args: map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationDenied}, denied: true}, {name: keyKubeorchlistenvironments, args: map[string]any{keyWorkspaceID: fixture.WorkspaceB}, denied: true}, {name: "kubeorch_list_clusters", args: map[string]any{keyWorkspaceID: fixture.WorkspaceA}, denied: false}} {
+		result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: test.name, Arguments: test.args})
+		require.NoError(t, callErr)
 		require.Equal(t, test.denied, result.IsError, test.name)
 		encoded, _ := json.Marshal(result)
 		require.NotContains(t, string(encoded), fixture.Restricted.Token)
 		require.NotContains(t, string(encoded), keyDesiredState)
 	}
-	if os.Getenv("MCP_TEST_CONTEXT") == "1" {
-		for _, name := range []string{keyKubeorchapplicationcontext, "kubeorch_application_explain", "kubeorch_application_diagnose"} {
-			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationAllowed}})
-			require.NoError(t, err)
+	if os.Getenv("MCP_TEST_CONTEXT") == fixtureLiteral1 {
+		for _, name := range []string{keyKubeorchapplicationcontext, "kubeorch_application_explain", toolDiagnose} {
+			result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationAllowed}})
+			require.NoError(t, callErr)
 			require.False(t, result.IsError, name)
 		}
 	}

@@ -66,7 +66,10 @@ func metadata(kind string, row map[string]any) map[string]any {
 func project(kind string, data map[string]any) (map[string]any, error) {
 	switch kind {
 	case keyWorkspaces, keyEnvironments, keyApplications, keyClusters:
-		singular := map[string]string{keyWorkspaces: keyWorkspace, keyEnvironments: "environment", keyApplications: keyApplication, keyClusters: keyCluster}[kind]
+		singular := map[string]string{keyWorkspaces: keyWorkspace,
+			keyEnvironments: "environment",
+			keyApplications: keyApplication,
+			keyClusters:     keyCluster}[kind]
 		items, err := rows(data[keyItems], maxPageSize, func(row map[string]any) map[string]any { return metadata(singular, row) })
 		if err != nil {
 			return nil, err
@@ -79,7 +82,13 @@ func project(kind string, data map[string]any) (map[string]any, error) {
 		if !ok {
 			return nil, errResponse
 		}
-		items, err := rows(data[keyItems], maxMetadataItems, func(row map[string]any) map[string]any { return metadata(keyResource, row) })
+		items,
+			err := rows(data[keyItems],
+			maxMetadataItems,
+			func(row map[string]any) map[string]any {
+				return metadata(keyResource,
+					row)
+			})
 		if err != nil {
 			return nil, err
 		}
@@ -87,79 +96,9 @@ func project(kind string, data map[string]any) (map[string]any, error) {
 	case keyContext:
 		return contextProjection(data)
 	case keyInsights:
-		if err := validateInsights(data); err != nil {
-			return nil, err
-		}
-		if data[keySchemaVersion] != keyKubeorchinsightsv1 || data[keyEngine] != "deterministic-evidence" {
-			return nil, errResponse
-		}
-		ctx, ok := data[keyContext].(map[string]any)
-		if !ok {
-			return nil, errResponse
-		}
-		context, err := contextProjection(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out := pick(data, keySchemaVersion, keyEngine, keyRulesVersion, keyMode)
-		out[keyContext] = context
-		for _, key := range []string{keyChecks, keyNotChecked} {
-			values, err := stringList(data[key], maxPageSize)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = values
-		}
-		provider, _ := data[keyProvider].(map[string]any)
-		out[keyProvider] = pick(provider, keyStatus, keyReason)
-		findings, err := rows(data[keyFindings], maxFindings, func(row map[string]any) map[string]any {
-			finding := pick(row, keyCode, keySeverity, keySummary)
-			for _, key := range []string{keyEvidenceRefs, keyNextChecks} {
-				values, err := stringList(row[key], maxObservations)
-				if err == nil {
-					finding[key] = values
-				}
-			}
-			return finding
-		})
-		if err != nil {
-			return nil, err
-		}
-		out[keyFindings] = findings
-		return out, nil
+		return insightProjection(data)
 	case keyCosts:
-		costs, ok := data[keyCosts].(map[string]any)
-		if !ok {
-			return nil, errResponse
-		}
-		out := pick(data, keyWorkspaceID, keyApplicationID, keyEnvironmentID, keyIntegrationID, "unmappedComponentCount")
-		summary, _ := costs[keySummary].(map[string]any)
-		safeSummary := pick(summary, keyStatus, "totalCost", "currency", "requestCost", "usageCost", "allocationCount")
-		eff, _ := summary["efficiency"].(map[string]any)
-		safeSummary["efficiency"] = pick(eff, keyStatus, "totalEfficiency", "cpuEfficiency", "ramEfficiency", "requestCost", "usageCost")
-		safeCosts := pick(costs, keyStatus, "currency")
-		safeCosts[keySummary] = safeSummary
-		source, _ := costs["source"].(map[string]any)
-		if !timeString(source[keyRetrievedAt]) {
-			return nil, errResponse
-		}
-		window, _ := source["queryWindow"].(map[string]any)
-		if !timeString(window[keyStart]) || !timeString(window[keyEnd]) {
-			return nil, errResponse
-		}
-		safeCosts["source"] = map[string]any{"queryWindow": pick(window, keyStart, keyEnd), keyRetrievedAt: pick(source, keyRetrievedAt)[keyRetrievedAt]}
-		out[keyCosts] = safeCosts
-		components, err := rows(data[keyComponents], maxComponents, func(row map[string]any) map[string]any {
-			item := pick(row, keyStatus, "cost")
-			item[keyNodeID] = text(row[keyNodeID])
-			item["componentLabel"] = text(row["componentLabel"])
-			return item
-		})
-		if err != nil {
-			return nil, err
-		}
-		out[keyComponents] = components
-		return out, nil
+		return costProjection(data)
 	}
 	return nil, errResponse
 }
@@ -186,78 +125,71 @@ func contextProjection(data map[string]any) (map[string]any, error) {
 	if err := validateContext(data); err != nil {
 		return nil, err
 	}
-	if data[keySchemaVersion] != keyKubeorchcontextv1 {
-		return nil, errResponse
-	}
-	out := pick(data, keySchemaVersion, keyWorkspaceID, keyEnvironmentID, keyApplicationID, keyRevision, keyGeneratedAt, keyAvailability)
+	out := pick(data,
+		keySchemaVersion,
+		keyWorkspaceID,
+		keyEnvironmentID,
+		keyApplicationID,
+		keyRevision,
+		keyGeneratedAt,
+		keyAvailability)
 	out[keyApplicationName] = untrusted(data[keyApplicationName])
 	for _, key := range []string{keyReasons, keyBoundaries} {
-		list, err := stringList(data[key], maxPageSize)
-		if err != nil {
-			return nil, err
-		}
+		list, _ := stringList(data[key], maxPageSize)
 		out[key] = list
 	}
-	components, err := rows(data[keyComponents], maxComponents, func(row map[string]any) map[string]any {
-		component := pick(row, keyRef, keyKind, "desiredReplicas", keyStatus, keyReason)
-		component[keyNodeID] = untrusted(row[keyNodeID])
-		for _, key := range []string{keyName, keyNamespace} {
-			if value, present := row[key]; present {
-				component[key] = untrusted(value)
-			}
+	fields := []struct {
+		projector func(map[string]any) map[string]any
+		key       string
+		limit     int
+	}{
+		{key: keyComponents, limit: maxComponents, projector: componentProjection},
+		{key: keySources, limit: maxSources, projector: sourceProjection},
+		{key: keyObservations, limit: maxObservations, projector: observationProjection},
+		{key: keyEvidence, limit: maxEvidence, projector: evidenceProjection},
+	}
+	for _, field := range fields {
+		items, rowErr := rows(data[field.key], field.limit, field.projector)
+		if rowErr != nil {
+			return nil, rowErr
 		}
-		return component
-	})
-	if err != nil {
-		return nil, err
+		out[field.key] = items
 	}
-	out[keyComponents] = components
-	sources, err := rows(data[keySources], maxSources, func(row map[string]any) map[string]any {
-		source := pick(row, keyRef, keyClusterID, keyStatus, keyStale, keyReceivedAt)
-		source[keyNamespace] = untrusted(row[keyNamespace])
-		return source
-	})
-	if err != nil {
-		return nil, err
-	}
-	out[keySources] = sources
-	observations, err := rows(data[keyObservations], maxObservations, func(row map[string]any) map[string]any {
-		observation := pick(row, keyRef, keySourceRef, keyComponentRef, keyResource, keyObservedAt, keyStale)
-		observation[keyName] = untrusted(row[keyName])
-		observation[keyNamespace] = untrusted(row[keyNamespace])
-		facts, _ := row[keyFacts].(map[string]any)
-		safe := map[string]any{}
-		for key, value := range facts {
-			switch key {
-			case keyPhase:
-				phase, _ := value.(string)
-				if stringsContains([]string{"Pending", "Running", "Succeeded", "Failed", "Unknown", "Bound", "Available", "Released", keyLost, "Active", "Terminating"}, phase) {
-					safe[key] = phase
-				}
-			case keyReplicas, keyReadyReplicas, "availableReplicas", "updatedReplicas", "succeeded", "failed", "active", keyUnavailableReplicas, keyGeneration, keyObservedGeneration:
-				if number, ok := value.(float64); ok && number >= 0 && number <= 100000 {
-					safe[key] = number
-				}
-			}
-		}
-		observation[keyFacts] = safe
-		return observation
-	})
-	if err != nil {
-		return nil, err
-	}
-	out[keyObservations] = observations
-	evidence, err := rows(data[keyEvidence], maxEvidence, func(row map[string]any) map[string]any { return pick(row, keyRef, keyType, keyOrigin) })
-	if err != nil {
-		return nil, err
-	}
-	out[keyEvidence] = evidence
-	raw, err := json.Marshal(out)
-	if err != nil || len(raw) > 128<<10 {
-		return nil, errResponse
-	}
-	return out, nil
+	return boundedContextProjection(out)
 }
+func componentProjection(row map[string]any) map[string]any {
+	component := pick(row, keyRef, keyKind, "desiredReplicas", keyStatus, keyReason)
+	component[keyNodeID] = untrusted(row[keyNodeID])
+	for _, key := range []string{keyName, keyNamespace} {
+		if value, present := row[key]; present {
+			component[key] = untrusted(value)
+		}
+	}
+	return component
+}
+func sourceProjection(row map[string]any) map[string]any {
+	source := pick(row, keyRef, keyClusterID, keyStatus, keyStale, keyReceivedAt)
+	source[keyNamespace] = untrusted(row[keyNamespace])
+	return source
+}
+func observationProjection(row map[string]any) map[string]any {
+	observation := pick(row, keyRef, keySourceRef, keyComponentRef, keyResource, keyObservedAt, keyStale)
+	observation[keyName] = untrusted(row[keyName])
+	observation[keyNamespace] = untrusted(row[keyNamespace])
+	facts := row[keyFacts].(map[string]any)
+	safe := map[string]any{}
+	for key, value := range facts {
+		if key == keyPhase || stringsContains(numericFacts, key) {
+			safe[key] = value
+		}
+	}
+	observation[keyFacts] = safe
+	return observation
+}
+func evidenceProjection(row map[string]any) map[string]any {
+	return pick(row, keyRef, keyType, keyOrigin)
+}
+
 func stringsContains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
@@ -265,4 +197,86 @@ func stringsContains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func insightProjection(data map[string]any) (map[string]any, error) {
+	if err := validateInsights(data); err != nil {
+		return nil, err
+	}
+	ctx := data[keyContext].(map[string]any)
+	context, err := contextProjection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := pick(data, keySchemaVersion, keyEngine, keyRulesVersion, keyMode)
+	out[keyContext] = context
+	for _, key := range []string{keyChecks, keyNotChecked} {
+		values, listErr := stringList(data[key], maxPageSize)
+		if listErr != nil {
+			return nil, listErr
+		}
+		out[key] = values
+	}
+	provider, _ := data[keyProvider].(map[string]any)
+	out[keyProvider] = pick(provider, keyStatus, keyReason)
+	findings, err := rows(data[keyFindings], maxFindings, findingProjection)
+	if err != nil {
+		return nil, err
+	}
+	out[keyFindings] = findings
+	return boundedContextProjection(out)
+}
+func costProjection(data map[string]any) (map[string]any, error) {
+	costs, ok := data[keyCosts].(map[string]any)
+	if !ok {
+		return nil, errResponse
+	}
+	out := pick(data, keyWorkspaceID, keyApplicationID, keyEnvironmentID, keyIntegrationID, "unmappedComponentCount")
+	summary, _ := costs[keySummary].(map[string]any)
+	safeSummary := pick(summary, keyStatus, "totalCost", "currency", "requestCost", "usageCost", "allocationCount")
+	eff, _ := summary["efficiency"].(map[string]any)
+	safeSummary["efficiency"] = pick(eff, keyStatus, "totalEfficiency", "cpuEfficiency", "ramEfficiency", "requestCost", "usageCost")
+	safeCosts := pick(costs, keyStatus, "currency")
+	safeCosts[keySummary] = safeSummary
+	source, _ := costs["source"].(map[string]any)
+	if !timeString(source[keyRetrievedAt]) {
+		return nil, errResponse
+	}
+	window, _ := source["queryWindow"].(map[string]any)
+	if !timeString(window[keyStart]) || !timeString(window[keyEnd]) {
+		return nil, errResponse
+	}
+	safeCosts["source"] = map[string]any{"queryWindow": pick(window,
+		keyStart,
+		keyEnd),
+		keyRetrievedAt: pick(source,
+			keyRetrievedAt)[keyRetrievedAt]}
+	out[keyCosts] = safeCosts
+	components, err := rows(data[keyComponents], maxComponents, func(row map[string]any) map[string]any {
+		item := pick(row, keyStatus, "cost")
+		item[keyNodeID] = text(row[keyNodeID])
+		item["componentLabel"] = text(row["componentLabel"])
+		return item
+	})
+	if err != nil {
+		return nil, err
+	}
+	out[keyComponents] = components
+	return out, nil
+}
+func findingProjection(row map[string]any) map[string]any {
+	finding := pick(row, keyCode, keySeverity, keySummary)
+	for _, key := range []string{keyEvidenceRefs, keyNextChecks} {
+		values, _ := stringList(row[key], maxEvidence)
+		finding[key] = values
+	}
+	return finding
+}
+
+func boundedContextProjection(out map[string]any) (map[string]any, error) {
+	raw, err := json.Marshal(out)
+	if err != nil || len(raw) > 128<<10 {
+		return nil, errResponse
+	}
+	return out, nil
 }

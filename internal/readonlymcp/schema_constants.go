@@ -122,3 +122,32 @@ const (
 	maxTokenBytes                 = 4096
 	objectIDBytes                 = 24
 )
+
+const severityInfo = "info"
+const fixtureWorkspaceID = "123456789abcdef123456789"
+
+const fixtureApplicationID = "223456789abcdef123456789"
+const fixtureGeneratedAt = "2026-10-13T00:00:00Z"
+
+const (
+	fixtureLiteralHTTPSExampleCom          = "https://example.com"
+	fixtureLiteralBearer                   = "Bearer "
+	fixtureLiteral323456789abcdef123456789 = "323456789abcdef123456789"
+	fixtureLiteralWorkspaces               = "/workspaces"
+	fixtureLiteralHiddenSecret             = "hidden-secret"
+	fixtureLiteral423456789abcdef123456789 = "423456789abcdef123456789"
+	fixtureLiteral1                        = "1"
+)
+
+const sourceDisconnected = "disconnected"
+
+const (
+	modeDiagnose        = "diagnose"
+	engineDeterministic = "deterministic-evidence"
+	toolDiagnose        = "kubeorch_application_diagnose"
+)
+
+const (
+	fixtureValueLogs = "logs"
+	fixtureValueApps = "apps"
+)
