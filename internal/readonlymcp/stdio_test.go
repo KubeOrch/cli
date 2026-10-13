@@ -1,0 +1,255 @@
+package readonlymcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+)
+
+// A helper subprocess runs the same SDK stdio transport as orchcli mcp without
+// invoking legacy CLI setup side effects or sharing in-memory transports.
+func TestMCPServerProcess(t *testing.T) {
+	if os.Getenv("ORCHCLI_MCP_TEST_HELPER") != "1" {
+		return
+	}
+	client, err := ConfigFromEnvironment()
+	if err != nil {
+		os.Exit(2)
+	}
+	err = NewServer(client, keyFixture).Run(context.Background(), &mcp.StdioTransport{MaxLineLength: MaxInputBytes})
+	if err != nil {
+		os.Exit(3)
+	}
+	os.Exit(0)
+}
+func helperCommand(t *testing.T, core, token string) *exec.Cmd {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMCPServerProcess$")
+	command.Env = append(os.Environ(), "ORCHCLI_MCP_TEST_HELPER=1", "KUBEORCH_CORE_URL="+core, "KUBEORCH_API_TOKEN="+token, "KUBEORCH_API_TOKEN_FILE=")
+	return command
+}
+func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
+	entered, canceled := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get(keyCursor) == "cancel-test" {
+			entered <- struct{}{}
+			<-r.Context().Done()
+			canceled <- struct{}{}
+			return
+		}
+		w.Write([]byte(`{"items":[{"id":"123456789abcdef123456789","name":"untrusted workspace","role":"viewer"}],"pageInfo":{"hasMore":false,"nextCursor":null}}`))
+	}))
+	defer server.Close()
+	command := helperCommand(t, server.URL, fixtureToken)
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+	require.NoError(t, err)
+	defer session.Close()
+	list, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, list.Tools, 12)
+	for _, tool := range list.Tools {
+		require.True(t, tool.Annotations.ReadOnlyHint)
+		require.NotContains(t, tool.Name, "exec")
+		require.NotContains(t, tool.Name, "apply")
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{}})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	encoded, _ := json.Marshal(result)
+	require.Contains(t, string(encoded), "untrusted workspace")
+	require.Contains(t, string(encoded), `\"trust\":\"untrusted\"`)
+	require.NotContains(t, string(encoded), fixtureToken)
+	_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "kubeorch_apply", Arguments: map[string]any{}})
+	require.Error(t, err)
+	bad, err := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{"url": "https://evil"}})
+	require.NoError(t, err)
+	require.True(t, bad.IsError)
+	callCtx, callCancel := context.WithCancel(ctx)
+	completed := make(chan error, 1)
+	go func() {
+		_, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{keyCursor: "cancel-test"}})
+		completed <- err
+	}()
+	<-entered
+	callCancel()
+	select {
+	case <-completed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("MCP call cancellation stalled")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("MCP cancellation did not reach Core")
+	}
+	require.NotContains(t, diagnostics.String(), fixtureToken)
+}
+func TestActualLegacyInitializeHandshakeAndMalformedJSON(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"id":"123456789abcdef123456789","name":"fixture","role":"viewer"}`))
+	}))
+	defer server.Close()
+	command := helperCommand(t, server.URL, fixtureToken)
+	stdin, err := command.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := command.StdoutPipe()
+	require.NoError(t, err)
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	require.NoError(t, command.Start())
+	defer command.Process.Kill()
+	scanner := bufio.NewScanner(stdout)
+	send := func(value string) { _, err = fmt.Fprintln(stdin, value); require.NoError(t, err) }
+	read := func() map[string]any {
+		require.True(t, scanner.Scan(), diagnostics.String())
+		var result map[string]any
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &result))
+		return result
+	}
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"raw-fixture","version":"1"}}}`)
+	initialized := read()
+	require.EqualValues(t, 1, initialized[keyID])
+	require.NotNil(t, initialized[keyResult])
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	require.NotNil(t, read()[keyResult])
+	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kubeorch_get_workspace","arguments":{"workspaceId":"123456789abcdef123456789"}}}`)
+	require.NotNil(t, read()[keyResult])
+	send(`{malformed-json-secret`)
+	_ = stdin.Close()
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("invalid JSON did not close stdio")
+	}
+	require.NotContains(t, diagnostics.String(), "malformed-json-secret")
+	require.NotContains(t, diagnostics.String(), fixtureToken)
+}
+
+// Optional live acceptance uses the root-owned local fixture without printing
+// its token. Run after the current Core/context candidate is started.
+func TestActualCLIStdioCoreFixture(t *testing.T) {
+	file := os.Getenv("MCP_TEST_FIXTURE_FILE")
+	if file == "" {
+		t.Skip("set MCP_TEST_FIXTURE_FILE and MCP_TEST_CORE_URL for actual Core stdio acceptance")
+	}
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var fixture struct {
+		WorkspaceA         string `json:"workspace_a"`
+		WorkspaceB         string `json:"workspace_b"`
+		EnvironmentAllowed string `json:"environment_allowed"`
+		ApplicationAllowed string `json:"application_allowed"`
+		ApplicationDenied  string `json:"application_namespace_denied"`
+		Restricted         struct {
+			Token string `json:"token"`
+		} `json:"restricted"`
+		AgentAllowed struct {
+			Registration struct {
+				ID        string `json:"id"`
+				Namespace string `json:"namespace"`
+			} `json:"registration"`
+		} `json:"agent_allowed"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	// Mint a disposable explicitly read-only credential through the actual Core API.
+	fixtureURL := strings.TrimSuffix(os.Getenv("MCP_TEST_CORE_URL"), "/")
+	scopes := []string{"environments:read", "applications:read", "clusters:read", "resources:read"}
+	if os.Getenv("MCP_TEST_CONTEXT") == "1" {
+		scopes = append(scopes, "context:read", "insights:read")
+	}
+	requestBody, _ := json.Marshal(map[string]any{keyName: "MCP stdio acceptance", "scopes": scopes, "environmentIds": []string{fixture.EnvironmentAllowed}, "namespaces": []string{fixture.AgentAllowed.Registration.Namespace}, "expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	createRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fixtureURL+"/v1/api/workspaces/"+fixture.WorkspaceA+"/api-tokens", bytes.NewReader(requestBody))
+	require.NoError(t, err)
+	createRequest.Header.Set(keyAuthorization, "Bearer "+fixture.Restricted.Token)
+	createRequest.Header.Set("Content-Type", "application/json")
+	created, err := http.DefaultClient.Do(createRequest)
+	require.NoError(t, err)
+	defer created.Body.Close()
+	require.Equal(t, http.StatusCreated, created.StatusCode)
+	var credential struct {
+		Secret string `json:"secret"`
+		Token  struct {
+			ID string `json:"id"`
+		} `json:"token"`
+	}
+	require.NoError(t, json.NewDecoder(created.Body).Decode(&credential))
+	require.NotEmpty(t, credential.Secret)
+	revoke := func() {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fixtureURL+"/v1/api/workspaces/"+fixture.WorkspaceA+"/api-tokens/"+credential.Token.ID+"/revoke", nil)
+		require.NoError(t, err)
+		request.Header.Set(keyAuthorization, "Bearer "+fixture.Restricted.Token)
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		response.Body.Close()
+		require.Equal(t, http.StatusNoContent, response.StatusCode)
+	}
+	defer revoke()
+
+	tokenFile := filepath.Join(t.TempDir(), keyToken)
+	require.NoError(t, os.WriteFile(tokenFile, []byte(credential.Secret), 0600))
+	binary := filepath.Join(t.TempDir(), "orchcli.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../..")
+	output, err := build.CombinedOutput()
+	require.NoError(t, err, string(output))
+	command := exec.CommandContext(t.Context(), binary, "mcp")
+	command.Env = append(os.Environ(), "KUBEORCH_CORE_URL="+os.Getenv("MCP_TEST_CORE_URL"), "KUBEORCH_API_TOKEN=", "KUBEORCH_API_TOKEN_FILE="+tokenFile)
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "live-fixture", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+	require.NoError(t, err)
+	defer session.Close()
+	tools, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, tools.Tools, 12)
+	for _, test := range []struct {
+		name   string
+		args   map[string]any
+		denied bool
+	}{{keyKubeorchlistenvironments, map[string]any{keyWorkspaceID: fixture.WorkspaceA}, false}, {keyKubeorchgetapplication, map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationAllowed}, false}, {keyKubeorchgetapplication, map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationDenied}, true}, {keyKubeorchlistenvironments, map[string]any{keyWorkspaceID: fixture.WorkspaceB}, true}, {"kubeorch_list_clusters", map[string]any{keyWorkspaceID: fixture.WorkspaceA}, false}} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: test.name, Arguments: test.args})
+		require.NoError(t, err)
+		require.Equal(t, test.denied, result.IsError, test.name)
+		encoded, _ := json.Marshal(result)
+		require.NotContains(t, string(encoded), fixture.Restricted.Token)
+		require.NotContains(t, string(encoded), keyDesiredState)
+	}
+	if os.Getenv("MCP_TEST_CONTEXT") == "1" {
+		for _, name := range []string{keyKubeorchapplicationcontext, "kubeorch_application_explain", "kubeorch_application_diagnose"} {
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{keyWorkspaceID: fixture.WorkspaceA, keyApplicationID: fixture.ApplicationAllowed}})
+			require.NoError(t, err)
+			require.False(t, result.IsError, name)
+		}
+	}
+	revoke()
+	rejected, err := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistenvironments, Arguments: map[string]any{keyWorkspaceID: fixture.WorkspaceA}})
+	require.NoError(t, err)
+	require.True(t, rejected.IsError)
+	require.NotContains(t, diagnostics.String(), credential.Secret)
+	require.NotContains(t, diagnostics.String(), fixture.Restricted.Token)
+	require.False(t, strings.Contains(diagnostics.String(), "Bearer"))
+}

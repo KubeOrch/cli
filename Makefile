@@ -1,6 +1,6 @@
 # Variables
 BINARY_NAME := orchcli
-PACKAGE := github.com/kubeorchestra/cli
+PACKAGE := github.com/kubeorch/cli
 VERSION ?= dev
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -116,7 +116,7 @@ lint-fix:
 ## install-tools: Install development tools
 install-tools:
 	@echo "$(GREEN)Installing development tools...$(NC)"
-	@go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	@go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
 	@echo "$(GREEN)Tools installed!$(NC)"
 
 ## build-all: Build for multiple platforms
