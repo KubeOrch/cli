@@ -56,3 +56,6 @@ Thumbs.db
 *.bak
 *.log
 orchcli-config.json
+.kubeorch/core.env
+.kubeorch/core.env.lock
+/output/

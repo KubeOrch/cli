@@ -1,0 +1,201 @@
+name: Community Release Smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/scripts/community-smoke.sh"
+      - ".github/workflows/community-smoke.yml"
+      - ".github/workflows/release-and-publish.yml"
+      - "cmd/**"
+      - "docker/**"
+      - "npm/**"
+      - "*.go"
+      - "go.mod"
+      - "go.sum"
+      - "install.sh"
+      - "package.json"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Evidence mode
+        type: choice
+        options: [candidate, published]
+        default: candidate
+      core_source_ref:
+        description: Published Core commit SHA to build in candidate mode
+        type: string
+      ui_source_ref:
+        description: Published UI commit SHA to build in candidate mode
+        type: string
+      cli_version:
+        description: Published CLI tag for published installation checks
+        type: string
+      core_image:
+        description: Expected digest-pinned Core image in published mode
+        type: string
+      ui_image:
+        description: Expected digest-pinned UI image in published mode
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLAYWRIGHT_CLI_PACKAGE: "@playwright/cli@0.1.19"
+
+jobs:
+  cli-contract:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: go test ./...
+      - run: go vet ./...
+      - run: npm test
+      - run: bash -n install.sh .github/scripts/community-smoke.sh
+      - run: bash .github/scripts/test-shell-installer.sh
+
+  candidate-runtime:
+    name: Candidate runtime (linux/${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'candidate'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - name: Validate explicit source references
+        shell: bash
+        env:
+          CORE_REF: ${{ inputs.core_source_ref }}
+          UI_REF: ${{ inputs.ui_source_ref }}
+        run: |
+          [[ "$CORE_REF" =~ ^[0-9a-f]{40}$ && "$UI_REF" =~ ^[0-9a-f]{40}$ ]] || { echo 'Candidate mode requires reachable full source commit SHAs'; exit 1; }
+      - name: Checkout CLI
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: cli
+          persist-credentials: false
+
+      - name: Checkout Core release source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: KubeOrch/core
+          ref: ${{ inputs.core_source_ref }}
+          path: core
+          persist-credentials: false
+
+      - name: Checkout UI release source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: KubeOrch/ui
+          ref: ${{ inputs.ui_source_ref }}
+          path: ui
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.25.0"
+          cache-dependency-path: cli/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "20.20.2"
+
+      - name: Build candidate release set
+        shell: bash
+        run: |
+          docker build --tag kubeorch/core:community-candidate ./core
+          docker build --tag kubeorch/ui:community-candidate ./ui
+          CGO_ENABLED=0 go -C cli build \
+            -ldflags "-s -w -X github.com/kubeorch/cli/cmd.version=candidate-${GITHUB_SHA::12}" \
+            -o "$RUNNER_TEMP/orchcli" .
+
+      - name: Run Community candidate smoke
+        shell: bash
+        env:
+          KUBEORCH_CORE_IMAGE: kubeorch/core:community-candidate
+          KUBEORCH_UI_IMAGE: kubeorch/ui:community-candidate
+          KUBEORCH_SMOKE_MODE: candidate
+          KUBEORCH_EVIDENCE_DIR: ${{ github.workspace }}/cli/output/playwright/community-smoke-linux-${{ matrix.arch }}
+        run: bash cli/.github/scripts/community-smoke.sh "$RUNNER_TEMP/orchcli" "${{ matrix.arch }}"
+
+      - name: Upload candidate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-runtime-linux-${{ matrix.arch }}
+          path: cli/output/playwright/community-smoke-linux-${{ matrix.arch }}/
+          if-no-files-found: warn
+
+  published-runtime:
+    name: Published runtime (linux/${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'published'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - name: Checkout CLI
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "20.20.2"
+
+      - name: Install published CLI
+        shell: bash
+        env:
+          CLI_VERSION: ${{ inputs.cli_version }}
+        run: |
+          install_dir="$RUNNER_TEMP/orchcli-published"
+          mkdir -p "$install_dir"
+          [[ "$CLI_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo 'Published mode requires an explicit release tag'; exit 1; }
+          ORCHCLI_VERSION="$CLI_VERSION" \
+          ORCHCLI_INSTALL_DIR="$install_dir" \
+          ORCHCLI_NO_SUDO=1 \
+            sh ./install.sh
+          echo "ORCHCLI_BIN=$install_dir/orchcli" >> "$GITHUB_ENV"
+
+      - name: Run published Community smoke
+        shell: bash
+        env:
+          KUBEORCH_CORE_IMAGE: ${{ inputs.core_image }}
+          KUBEORCH_UI_IMAGE: ${{ inputs.ui_image }}
+          KUBEORCH_SMOKE_MODE: published
+          KUBEORCH_EVIDENCE_DIR: ${{ github.workspace }}/output/playwright/community-smoke-linux-${{ matrix.arch }}
+        run: bash .github/scripts/community-smoke.sh "$ORCHCLI_BIN" "${{ matrix.arch }}"
+
+      - name: Upload published evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: published-runtime-linux-${{ matrix.arch }}
+          path: output/playwright/community-smoke-linux-${{ matrix.arch }}/
+          if-no-files-found: error

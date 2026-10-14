@@ -165,7 +165,7 @@ func TestExistingCheckoutPrerequisitesDoNotRequireGit(t *testing.T) {
 	}
 }
 
-func TestFlaglessInitFromNestedDirectoryPreservesProjectRoot(t *testing.T) {
+func TestFlaglessInitFromNestedDirectoryRequiresExplicitRoot(t *testing.T) {
 	projectPath := t.TempDir()
 	uiPath := filepath.Join(projectPath, "ui")
 	corePath := filepath.Join(projectPath, "core")
@@ -178,6 +178,11 @@ func TestFlaglessInitFromNestedDirectoryPreservesProjectRoot(t *testing.T) {
 	if err := setProjectConfig(projectPath, uiPath, corePath); err != nil {
 		t.Fatal(err)
 	}
+	markerPath := filepath.Join(projectPath, projectMarkerDir, projectMarkerFilename)
+	originalMarker, err := os.ReadFile(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	useMockDocker(t)
 	previousDir, err := os.Getwd()
 	if err != nil {
@@ -187,8 +192,8 @@ func TestFlaglessInitFromNestedDirectoryPreservesProjectRoot(t *testing.T) {
 		t.Fatal(chdirErr)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	if setupErr := setupProduction(); setupErr != nil {
-		t.Fatal(setupErr)
+	if setupErr := setupProduction(); setupErr == nil || !strings.Contains(setupErr.Error(), "ancestor project") {
+		t.Fatalf("expected an actionable ancestor-project guard, got %v", setupErr)
 	}
 
 	loaded, err := loadProjectMarker(projectPath)
@@ -197,6 +202,13 @@ func TestFlaglessInitFromNestedDirectoryPreservesProjectRoot(t *testing.T) {
 	}
 	if loaded.Mode != "development" || loaded.UIPath != uiPath || loaded.CorePath != corePath {
 		t.Fatalf("flagless init changed the development marker: %#v", loaded)
+	}
+	currentMarker, err := os.ReadFile(markerPath)
+	if err != nil || string(currentMarker) != string(originalMarker) {
+		t.Fatal("nested init changed the ancestor project marker")
+	}
+	if _, err := os.Stat(filepath.Join(projectPath, "docker")); !os.IsNotExist(err) {
+		t.Fatal("nested init wrote ancestor Compose files")
 	}
 	if _, statErr := os.Stat(filepath.Join(nestedPath, projectMarkerDir, projectMarkerFilename)); !os.IsNotExist(statErr) {
 		t.Fatalf("flagless init created a nested project marker: %v", statErr)
@@ -300,12 +312,29 @@ func TestEmbeddedComposeContract(t *testing.T) {
 	}
 	content := string(prod)
 	for _, expected := range []string{
+		"name: ${KUBEORCH_COMPOSE_PROJECT:-kubeorchestra}",
 		"KUBEORCH_MONGO_URI: mongodb://mongodb:27017/kubeorchestra",
-		`- "3001:3000"`,
-		"NEXT_PUBLIC_API_URL: http://localhost:3000/v1/api",
+		"${KUBEORCH_CORS_ALLOWED_ORIGINS:-http://localhost:${KUBEORCH_UI_PORT:-3001}}",
+		`${KUBEORCH_UI_PORT:-3001}:3000`,
+		"${KUBEORCH_BROWSER_API_URL:-http://localhost:${KUBEORCH_CORE_PORT:-3000}/v1/api}",
+		"${KUBEORCH_CORE_IMAGE:-" + defaultCoreImage + "}",
+		"${KUBEORCH_UI_IMAGE:-" + defaultUIImage + "}",
+		"http://127.0.0.1:3000/v1",
 	} {
 		if !strings.Contains(content, expected) {
 			t.Fatalf("production Compose is missing %q", expected)
 		}
+	}
+}
+
+func TestConfiguredEnvironmentValue(t *testing.T) {
+	t.Setenv("KUBEORCH_TEST_IMAGE", "  ghcr.io/kubeorch/test@sha256:abc  ")
+	if actual := configuredEnvironmentValue("KUBEORCH_TEST_IMAGE", "default"); actual != "ghcr.io/kubeorch/test@sha256:abc" {
+		t.Fatalf("unexpected configured image: %q", actual)
+	}
+
+	t.Setenv("KUBEORCH_TEST_IMAGE", "   ")
+	if actual := configuredEnvironmentValue("KUBEORCH_TEST_IMAGE", "default"); actual != "default" {
+		t.Fatalf("expected default image, got %q", actual)
 	}
 }

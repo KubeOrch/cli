@@ -1,253 +1,99 @@
 #!/bin/sh
-set -e
-
-# OrchCLI Installation Script
-# Usage:
-#   curl -sfL https://kubeorch.dev/install.sh | sh
-#   wget -qO- https://kubeorch.dev/install.sh | sh
-#
-# Environment variables:
-#   - ORCHCLI_INSTALL_DIR: Installation directory (default: /usr/local/bin)
-#   - ORCHCLI_VERSION: Version to install (default: latest)
-#   - ORCHCLI_NO_SUDO: Set to 1 to disable sudo usage
-
-# Configuration
-GITHUB_REPO="KubeOrch/cli"
-BINARY_NAME="orchcli"
-DEFAULT_INSTALL_DIR="/usr/local/bin"
-
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-# Helper functions
-info() {
-    printf "${GREEN}[INFO]${NC} %s\n" "$1"
-}
-
-error() {
-    printf "${RED}[ERROR]${NC} %s\n" "$1" >&2
-}
-
-warning() {
-    printf "${YELLOW}[WARN]${NC} %s\n" "$1"
-}
-
-# Detect OS and architecture
-detect_platform() {
-    OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-    ARCH=$(uname -m)
-    
-    case "$OS" in
-        linux)
-            PLATFORM="linux"
-            ;;
-        darwin)
-            PLATFORM="darwin"
-            ;;
-        mingw*|msys*|cygwin*)
-            PLATFORM="windows"
-            ;;
-        *)
-            error "Unsupported operating system: $OS"
-            exit 1
-            ;;
-    esac
-    
-    case "$ARCH" in
-        x86_64|amd64)
-            ARCH="amd64"
-            ;;
-        arm64|aarch64)
-            ARCH="arm64"
-            ;;
-        *)
-            error "Unsupported architecture: $ARCH"
-            exit 1
-            ;;
-    esac
-    
-    if [ "$PLATFORM" = "windows" ]; then
-        BINARY_SUFFIX="${PLATFORM}_${ARCH}.exe"
-        BINARY_NAME="${BINARY_NAME}.exe"
-    else
-        BINARY_SUFFIX="${PLATFORM}_${ARCH}"
+# Installs the exact checksummed GitHub release for the detected platform.
+set -eu
+GITHUB_REPO='KubeOrch/cli'
+TEMP_DIR=''
+STAGE_DIR=''
+SUDO=''
+cleanup() {
+    if [ -n "$TEMP_DIR" ]; then
+        rm -f "$TEMP_DIR/binary" "$TEMP_DIR/checksums.txt" "$TEMP_DIR/release.json"
+        rmdir "$TEMP_DIR" 2>/dev/null || true
     fi
-    
-    info "Detected platform: $PLATFORM/$ARCH"
-}
-
-# Get the latest version from GitHub
-get_latest_version() {
-    if [ -n "$ORCHCLI_VERSION" ]; then
-        VERSION="$ORCHCLI_VERSION"
-        info "Using specified version: $VERSION"
-    else
-        info "Fetching latest version..."
-        VERSION=$(curl -s "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-        
-        if [ -z "$VERSION" ]; then
-            error "Failed to fetch latest version"
-            exit 1
-        fi
-        info "Latest version: $VERSION"
+    if [ -n "$STAGE_DIR" ]; then
+        $SUDO rm -f "$STAGE_DIR/binary"
+        $SUDO rmdir "$STAGE_DIR" 2>/dev/null || true
     fi
 }
-
-# Download binary from GitHub releases
-download_binary() {
-    DOWNLOAD_URL="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}/orchcli_${BINARY_SUFFIX}"
-    TEMP_DIR=$(mktemp -d)
-    TEMP_BINARY="$TEMP_DIR/$BINARY_NAME"
-    
-    info "Downloading OrchCLI from: $DOWNLOAD_URL"
-    
-    if command -v curl >/dev/null 2>&1; then
-        curl -L -o "$TEMP_BINARY" "$DOWNLOAD_URL" || {
-            error "Failed to download binary"
-            rm -rf "$TEMP_DIR"
-            exit 1
-        }
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q -O "$TEMP_BINARY" "$DOWNLOAD_URL" || {
-            error "Failed to download binary"
-            rm -rf "$TEMP_DIR"
-            exit 1
-        }
-    else
-        error "Neither curl nor wget found. Please install one of them."
-        rm -rf "$TEMP_DIR"
-        exit 1
-    fi
-    
-    # Check if download was successful and file is valid
-    if [ ! -f "$TEMP_BINARY" ]; then
-        error "Download failed - file not created"
-        rm -rf "$TEMP_DIR"
-        exit 1
-    fi
-    
-    FILE_SIZE=$(stat -f%z "$TEMP_BINARY" 2>/dev/null || stat -c%s "$TEMP_BINARY" 2>/dev/null)
-    if [ "$FILE_SIZE" -lt 1000 ]; then
-        error "Downloaded file is too small ($FILE_SIZE bytes) - possibly a 404 error page"
-        error "The release $VERSION may not have binaries uploaded yet"
-        rm -rf "$TEMP_DIR"
-        exit 1
-    fi
-    
-    chmod +x "$TEMP_BINARY"
-    info "Binary downloaded successfully (size: $FILE_SIZE bytes)"
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+info() { printf '%s\n' "$1"; }
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$1" | awk '{print $NF}'
+    else fail 'Install a SHA256 tool (sha256sum, shasum, or openssl).'; fi
 }
-
-# Install binary to system
-install_binary() {
-    INSTALL_DIR="${ORCHCLI_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
-    
-    # Check if we need sudo
-    if [ -w "$INSTALL_DIR" ] || [ "$ORCHCLI_NO_SUDO" = "1" ]; then
-        SUDO=""
-    else
-        if command -v sudo >/dev/null 2>&1; then
-            SUDO="sudo"
-            info "Installing to $INSTALL_DIR (requires sudo)"
-        else
-            error "Cannot write to $INSTALL_DIR and sudo is not available"
-            error "Try running as root or set ORCHCLI_INSTALL_DIR to a writable location"
-            rm -rf "$TEMP_DIR"
-            exit 1
-        fi
-    fi
-    
-    # Create install directory if it doesn't exist
-    if [ ! -d "$INSTALL_DIR" ]; then
-        info "Creating installation directory: $INSTALL_DIR"
-        $SUDO mkdir -p "$INSTALL_DIR"
-    fi
-    
-    # Move binary to installation directory
-    info "Installing OrchCLI to $INSTALL_DIR"
-    $SUDO mv "$TEMP_BINARY" "$INSTALL_DIR/$BINARY_NAME"
-    $SUDO chmod +x "$INSTALL_DIR/$BINARY_NAME"
-    
-    # Clean up
-    rm -rf "$TEMP_DIR"
-    
-    # Verify installation
-    if [ -f "$INSTALL_DIR/$BINARY_NAME" ]; then
-        info "✅ OrchCLI installed successfully!"
-        
-        # Check if install dir is in PATH
-        if ! echo "$PATH" | grep -q "$INSTALL_DIR"; then
-            warning "$INSTALL_DIR is not in your PATH"
-            warning "Add it to your PATH by running:"
-            warning "  export PATH=\"\$PATH:$INSTALL_DIR\""
-            warning "Or add this line to your shell profile (~/.bashrc, ~/.zshrc, etc.)"
-        else
-            # Test the installation
-            if command -v orchcli >/dev/null 2>&1; then
-                printf "\n"
-                info "Installation verified. Version information:"
-                orchcli --version
-                printf "\n"
-                info "Run 'orchcli --help' to get started"
-            fi
-        fi
-    else
-        error "Installation failed"
-        exit 1
-    fi
+download() {
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-redirs 5 \
+        --connect-timeout 10 --max-time 60 \
+        --max-filesize "$3" --output "$2" "$1" || fail 'Release download failed.'
 }
-
-# Uninstall function
-uninstall() {
-    INSTALL_DIR="${ORCHCLI_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
-    BINARY_PATH="$INSTALL_DIR/$BINARY_NAME"
-    
-    if [ -f "$BINARY_PATH" ]; then
-        info "Uninstalling OrchCLI from $BINARY_PATH"
-        if [ -w "$INSTALL_DIR" ] || [ "$ORCHCLI_NO_SUDO" = "1" ]; then
-            rm -f "$BINARY_PATH"
-        else
-            sudo rm -f "$BINARY_PATH"
-        fi
-        info "✅ OrchCLI uninstalled successfully"
-    else
-        warning "OrchCLI not found at $BINARY_PATH"
-    fi
-    exit 0
-}
-
-# Main installation flow
 main() {
-    printf "${BLUE}%s${NC}\n" "================================================"
-    printf "${BLUE}%s${NC}\n" "     OrchCLI - KubeOrch Developer CLI     "
-    printf "${BLUE}%s${NC}\n" "================================================"
-    printf "\n"
-    
-    # Check for uninstall flag
-    if [ "$1" = "--uninstall" ] || [ "$1" = "-u" ]; then
-        uninstall
+    os=$(uname -s | tr '[:upper:]' '[:lower:]')
+    arch=$(uname -m)
+    case "$os" in linux|darwin) platform="$os";; mingw*|msys*|cygwin*) platform='windows';; *) fail 'Unsupported operating system.';; esac
+    case "$arch" in x86_64|amd64) arch='amd64';; arm64|aarch64) arch='arm64';; *) fail 'Unsupported architecture.';; esac
+    binary_name='orchcli'
+    extension=''
+    if [ "$platform" = 'windows' ]; then binary_name='orchcli.exe'; extension='.exe'; fi
+    install_dir="${ORCHCLI_INSTALL_DIR:-/usr/local/bin}"
+    destination="$install_dir/$binary_name"
+    if [ "${1:-}" = '--uninstall' ] || [ "${1:-}" = '-u' ]; then
+        [ ! -d "$destination" ] || fail 'Refusing to remove a directory.'
+        if [ -w "$install_dir" ] || [ "${ORCHCLI_NO_SUDO:-0}" = 1 ]; then rm -f "$destination"
+        else sudo rm -f "$destination"; fi
+        info 'OrchCLI removed.'; return
     fi
-    
-    # Detect platform
-    detect_platform
-    
-    # Get version
-    get_latest_version
-    
-    # Download binary
-    download_binary
-    
-    # Install binary
-    install_binary
-    
-    printf "${GREEN}%s${NC}\n" "================================================"
-    printf "${GREEN}%s${NC}\n" "         Installation Complete! 🎉             "
-    printf "${GREEN}%s${NC}\n" "================================================"
+    command -v curl >/dev/null 2>&1 || fail 'Install curl: the installer requires HTTPS, deadline, and response-size enforcement.'
+    curl_version=$(curl --version | head -n 1 | awk '{print $2}')
+    printf '%s\n' "$curl_version" | awk -F. '{ if ($1 < 8 || ($1 == 8 && $2 < 4)) exit 1 }' || \
+        fail 'curl 8.4.0 or newer is required to bound downloads without Content-Length.'
+    TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/orchcli-install.XXXXXX")
+    version="${ORCHCLI_VERSION:-}"
+    if [ -z "$version" ]; then
+        download "https://api.github.com/repos/$GITHUB_REPO/releases/latest" "$TEMP_DIR/release.json" 1048576
+        version=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TEMP_DIR/release.json")
+    fi
+    case "$version" in v*) ;; *) version="v$version";; esac
+    printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || fail 'Invalid release version.'
+    asset="orchcli_${platform}_${arch}${extension}"
+    release="https://github.com/$GITHUB_REPO/releases/download/$version"
+    download "$release/checksums.txt" "$TEMP_DIR/checksums.txt" 1048576
+    expected=$(awk -v selected="$asset" '
+      NF == 0 { next }
+      { hash=tolower($1); name=$2; sub(/^\*/, "", name)
+        if (NF != 2 || length(hash) != 64 || hash !~ /^[0-9a-f]+$/ ||
+            name !~ /^orchcli_(linux|darwin)_(amd64|arm64)$/ && name !~ /^orchcli_windows_(amd64|arm64)\.exe$/ || seen[name]++) { invalid=1; next }
+        if (name == selected) { chosen=hash; count++ }
+      }
+      END { if (invalid || count != 1) exit 1; print chosen }
+    ' "$TEMP_DIR/checksums.txt") || fail 'Malformed, duplicate, or missing release checksum.'
+    download "$release/$asset" "$TEMP_DIR/binary" 134217728
+    size=$(wc -c < "$TEMP_DIR/binary" | tr -d '[:space:]')
+    [ "$size" -ge 1000 ] && [ "$size" -le 134217728 ] || fail 'Release binary size is invalid.'
+    actual=$(sha256_file "$TEMP_DIR/binary" | tr '[:upper:]' '[:lower:]')
+    [ "$actual" = "$expected" ] || fail 'Release binary checksum mismatch.'
+    chmod 755 "$TEMP_DIR/binary"
+    # Verify this candidate before replacing a previous executable.
+    "$TEMP_DIR/binary" --version >/dev/null || fail 'Downloaded executable failed version verification.'
+    if [ ! -w "$install_dir" ] && [ "${ORCHCLI_NO_SUDO:-0}" != 1 ]; then
+        command -v sudo >/dev/null 2>&1 || fail 'Choose a writable ORCHCLI_INSTALL_DIR or install sudo.'
+        SUDO='sudo'
+    fi
+    [ ! -L "$install_dir" ] && [ ! -L "$destination" ] && [ ! -d "$destination" ] || fail 'Installer destination must be a real directory and regular file.'
+    if [ -e "$destination" ] && [ ! -f "$destination" ]; then fail 'Installer destination must be a regular file.'; fi
+    $SUDO mkdir -p "$install_dir"
+    # Stage on the destination filesystem, then replace atomically.
+    STAGE_DIR=$($SUDO mktemp -d "$install_dir/.orchcli-install.XXXXXX")
+    $SUDO cp "$TEMP_DIR/binary" "$STAGE_DIR/binary"
+    $SUDO chmod 755 "$STAGE_DIR/binary"
+    $SUDO mv -f "$STAGE_DIR/binary" "$destination"
+    info "Verified SHA256 checksum: $actual"
+    "$destination" --version
+    info "Installed $version for $platform/$arch in $install_dir."
 }
-
-# Run main function
 main "$@"

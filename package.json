@@ -9,7 +9,7 @@
   "scripts": {
     "postinstall": "node npm/scripts/postinstall.js",
     "prepack": "node npm/scripts/prepack.js",
-    "test": "echo \"Tests are run via Go test suite\" && exit 0"
+    "test": "node --test npm/scripts/postinstall.test.js"
   },
   "repository": {
     "type": "git",
@@ -32,7 +32,7 @@
   },
   "homepage": "https://github.com/KubeOrch/cli#readme",
   "engines": {
-    "node": ">=14.0.0"
+    "node": ">=20.0.0"
   },
   "os": [
     "darwin",
@@ -48,7 +48,10 @@
     "registry": "https://registry.npmjs.org/"
   },
   "files": [
-    "npm/",
+    "npm/bin/orchcli",
+    "npm/index.js",
+    "npm/scripts/postinstall.js",
+    "npm/scripts/prepack.js",
     "README.md",
     "LICENSE"
   ]

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,11 @@ import (
 
 var (
 	detach bool
+)
+
+const (
+	mongoReadinessTimeout = 30 * time.Second
+	mongoAttemptTimeout   = 3 * time.Second
 )
 
 var startCmd = &cobra.Command{
@@ -70,14 +76,14 @@ func runStart(cmd *cobra.Command, args []string) error {
 	cmdArgs := []string{"-f", composeFile, "up"}
 
 	if detach {
-		cmdArgs = append(cmdArgs, "-d")
+		cmdArgs = append(cmdArgs, "-d", "--wait", "--wait-timeout", "120")
 	}
 
 	dockerCompose := getDockerComposeCommand()
 	allArgs := make([]string, 0, len(dockerCompose)+len(cmdArgs))
 	allArgs = append(allArgs, dockerCompose...)
 	allArgs = append(allArgs, cmdArgs...)
-	composeCmd := exec.Command(allArgs[0], allArgs[1:]...)
+	composeCmd := exec.CommandContext(cmd.Context(), allArgs[0], allArgs[1:]...)
 	composeCmd.Stdout = os.Stdout
 	composeCmd.Stderr = os.Stderr
 	composeCmd.Stdin = os.Stdin
@@ -94,9 +100,8 @@ func runStart(cmd *cobra.Command, args []string) error {
 		fmt.Println()
 
 		fmt.Println("⏳ waiting for mongodb to be ready...")
-		if err := waitForMongoDB(); err != nil {
-			fmt.Printf("⚠️  warning: %v\n", err)
-			fmt.Println("   services may take a moment to be fully ready")
+		if err := waitForMongoDB(cmd.Context(), projectConfig.Path, composeFile); err != nil {
+			return fmt.Errorf("services were created but database readiness failed; inspect orchcli logs: %w", err)
 		} else {
 			fmt.Println("✅ mongodb is ready")
 		}
@@ -110,28 +115,33 @@ func runStart(cmd *cobra.Command, args []string) error {
 			fmt.Printf("   1. start core: cd %s && go run .\n", projectConfig.CorePath)
 			fmt.Printf("   2. start ui: cd %s && npm run dev\n", projectConfig.UIPath)
 			fmt.Println()
-			fmt.Println("   core API will run on http://localhost:3000/v1/api")
-			fmt.Println("   ui will run on http://localhost:3001")
-			fmt.Println("   mongodb is at localhost:27017")
+			fmt.Printf("   core API will run on http://localhost:%s/v1/api (set KUBEORCH_PORT for host Core)\n",
+				configuredEnvironmentValue("KUBEORCH_CORE_PORT", "3000"))
+			fmt.Printf("   ui will run on http://localhost:%s (set the host UI port accordingly)\n",
+				configuredEnvironmentValue("KUBEORCH_UI_PORT", "3001"))
+			fmt.Printf("   mongodb is at localhost:%s (set host Core Mongo URI accordingly)\n",
+				configuredEnvironmentValue("KUBEORCH_MONGO_PORT", "27017"))
 		case uiLocal:
 			fmt.Println("📝 next steps for ui development:")
 			fmt.Printf("   start ui: cd %s && npm run dev\n", projectConfig.UIPath)
 			fmt.Println()
-			fmt.Println("   ui will run on http://localhost:3001")
-			fmt.Println("   core api is at http://localhost:3000/v1/api (docker)")
-			fmt.Println("   mongodb is at localhost:27017 (docker)")
+			fmt.Printf("   ui will run on http://localhost:%s (set the host UI port accordingly)\n",
+				configuredEnvironmentValue("KUBEORCH_UI_PORT", "3001"))
+			fmt.Printf("   core api is at http://localhost:%s/v1/api (docker)\n", configuredEnvironmentValue("KUBEORCH_CORE_PORT", "3000"))
+			fmt.Printf("   mongodb is at localhost:%s (docker)\n", configuredEnvironmentValue("KUBEORCH_MONGO_PORT", "27017"))
 		case coreLocal:
 			fmt.Println("📝 next steps for core development:")
 			fmt.Printf("   start core: cd %s && go run .\n", projectConfig.CorePath)
 			fmt.Println()
-			fmt.Println("   core api: http://localhost:3000/v1/api (host)")
-			fmt.Println("   ui: http://localhost:3001 (docker)")
-			fmt.Println("   mongodb: localhost:27017 (docker)")
+			fmt.Printf("   core api: http://localhost:%s/v1/api (host; set KUBEORCH_PORT accordingly)\n",
+				configuredEnvironmentValue("KUBEORCH_CORE_PORT", "3000"))
+			fmt.Printf("   ui: http://localhost:%s (docker)\n", configuredEnvironmentValue("KUBEORCH_UI_PORT", "3001"))
+			fmt.Printf("   mongodb: localhost:%s (docker)\n", configuredEnvironmentValue("KUBEORCH_MONGO_PORT", "27017"))
 		default:
 			fmt.Println("📊 all services running in docker:")
-			fmt.Println("   ui: http://localhost:3001")
-			fmt.Println("   api: http://localhost:3000/v1/api")
-			fmt.Println("   mongodb: localhost:27017")
+			fmt.Printf("   ui: http://localhost:%s\n", configuredEnvironmentValue("KUBEORCH_UI_PORT", "3001"))
+			fmt.Printf("   api: http://localhost:%s/v1/api\n", configuredEnvironmentValue("KUBEORCH_CORE_PORT", "3000"))
+			fmt.Printf("   mongodb: localhost:%s\n", configuredEnvironmentValue("KUBEORCH_MONGO_PORT", "27017"))
 		}
 
 		fmt.Println()
@@ -143,25 +153,33 @@ func runStart(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func waitForMongoDB() error {
-	maxRetries := 30
-	containerNames := []string{
-		"kubeorchestra-mongodb",
-		"kubeorchestra-mongodb-dev",
-		"kubeorchestra-mongodb-hybrid",
-	}
+func waitForMongoDB(ctx context.Context, projectPath, composeFile string) error {
+	dockerCompose := getDockerComposeCommand()
+	args := append([]string{}, dockerCompose...)
+	args = append(args,
+		"-f", composeFile,
+		"exec", "-T", "mongodb",
+		"mongosh", "--eval", "db.adminCommand('ping')",
+	)
 
-	for i := 0; i < maxRetries; i++ {
-		for _, name := range containerNames {
-			// #nosec G204 -- name is from a hardcoded list of known container names
-			cmd := exec.Command("docker", "exec", name, "mongosh", "--eval", "db.adminCommand('ping')")
-			if err := cmd.Run(); err == nil {
-				return nil
-			}
+	readinessCtx, cancelReadiness := context.WithTimeout(ctx, mongoReadinessTimeout)
+	defer cancelReadiness()
+
+	for {
+		attemptCtx, cancelAttempt := context.WithTimeout(readinessCtx, mongoAttemptTimeout)
+		// #nosec G204 -- the executable is selected from hardcoded Docker Compose command names.
+		attemptCmd := exec.CommandContext(attemptCtx, args[0], args[1:]...)
+		attemptCmd.Dir = projectPath
+		err := attemptCmd.Run()
+		cancelAttempt()
+		if err == nil {
+			return nil
 		}
 
-		time.Sleep(time.Second)
+		select {
+		case <-readinessCtx.Done():
+			return fmt.Errorf("mongodb did not become ready within 30 seconds: %w", readinessCtx.Err())
+		case <-time.After(time.Second):
+		}
 	}
-
-	return fmt.Errorf("mongodb did not become ready in 30 seconds")
 }

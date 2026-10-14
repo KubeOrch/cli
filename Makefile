@@ -128,6 +128,7 @@ build-all:
 	@GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o dist/$(BINARY_NAME)_linux_amd64 main.go
 	@GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o dist/$(BINARY_NAME)_linux_arm64 main.go
 	@GOOS=windows GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o dist/$(BINARY_NAME)_windows_amd64.exe main.go
+	@GOOS=windows GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o dist/$(BINARY_NAME)_windows_arm64.exe main.go
 	@echo "$(GREEN)Multi-platform build complete! Binaries in dist/$(NC)"
 
 ## npm-build: Build binary for npm package

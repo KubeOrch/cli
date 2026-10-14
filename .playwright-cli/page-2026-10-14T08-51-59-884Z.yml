@@ -1,0 +1,22 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e3]:
+    - banner [ref=e4]:
+      - heading "Welcome back" [level=3] [ref=e5]
+      - paragraph [ref=e6]: Enter your credentials to access your account
+    - generic [ref=e8]:
+      - generic [ref=e9]:
+        - generic [ref=e10]: Email
+        - textbox "Email" [ref=e11]:
+          - /placeholder: name@example.com
+      - generic [ref=e12]:
+        - generic [ref=e13]: Password
+        - generic [ref=e14]:
+          - textbox "Enter your password" [ref=e15]
+          - button [ref=e16]
+      - button "Sign in" [ref=e22] [cursor=pointer]
+    - generic [ref=e24]:
+      - text: Don't have an account?
+      - link "Create account" [ref=e25] [cursor=pointer]:
+        - /url: /signup
+  - region "Notifications alt+T"
+  - alert [ref=e26]

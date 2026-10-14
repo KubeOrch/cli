@@ -29,6 +29,9 @@ const (
 // writeEmbeddedComposeFiles extracts all docker-compose files from the
 // embedded filesystem and writes them into the target directory.
 func writeEmbeddedComposeFiles(targetDir string) error {
+	if err := ensureContainerCoreEnvironment(filepath.Dir(targetDir)); err != nil {
+		return err
+	}
 	entries, err := embeddedComposeFiles.ReadDir("docker")
 	if err != nil {
 		return fmt.Errorf("failed to read embedded compose files: %w", err)
