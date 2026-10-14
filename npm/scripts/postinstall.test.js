@@ -263,3 +263,44 @@ test("removes a corrupt download and preserves an existing binary", async () => 
   );
   fs.rmSync(binDir, { recursive: true, force: true });
 });
+
+test("retains a recoverable previous executable when both installation and rollback fail", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "orchcli-rollback-"));
+  const destination = path.join(directory, "orchcli-bin");
+  const previous = Buffer.alloc(2048, 3);
+  const candidate = Buffer.alloc(2048, 4);
+  const digest = crypto.createHash("sha256").update(candidate).digest("hex");
+  fs.writeFileSync(destination, previous);
+  const rename = fs.renameSync;
+  fs.renameSync = (source, target) => {
+    if (target === destination) {
+      const failure = new Error("Simulated replacement failure");
+      failure.code = "EACCES";
+      throw failure;
+    }
+    return rename(source, target);
+  };
+  try {
+    await assert.rejects(
+      install({
+        version: "9.9.9",
+        detected: { platform: "linux", arch: "amd64" },
+        binDir: directory,
+        downloadText: async () => `${digest}  orchcli_linux_amd64\n`,
+        downloadFile: async (_url, file) => fs.writeFileSync(file, candidate),
+      }),
+      /recover it from/,
+    );
+    const staging = fs
+      .readdirSync(directory)
+      .find((name) => name.startsWith(".orchcli-install-"));
+    assert.ok(staging, "failed rollback deleted the recovery directory");
+    assert.deepStrictEqual(
+      fs.readFileSync(path.join(directory, staging, "previous")),
+      previous,
+    );
+  } finally {
+    fs.renameSync = rename;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

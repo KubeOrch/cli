@@ -208,7 +208,15 @@ function replaceFile(temporaryPath, destination) {
   try {
     fs.renameSync(temporaryPath, destination);
   } catch (error) {
-    fs.renameSync(backupPath, destination);
+    try {
+      fs.renameSync(backupPath, destination);
+    } catch {
+      const recovery = new Error(
+        `Installer could not restore the previous executable; recover it from ${backupPath}`,
+      );
+      recovery.retainInstallerBackup = true;
+      throw recovery;
+    }
     throw error;
   }
 }
@@ -239,6 +247,7 @@ async function install(options = {}) {
     path.join(binDir, ".orchcli-install-"),
   );
   const temporaryPath = path.join(temporaryDirectory, "download");
+  let retainInstallerBackup = false;
 
   try {
     console.log(
@@ -287,12 +296,14 @@ async function install(options = {}) {
     );
     return { binaryName, binPath };
   } catch (error) {
+    retainInstallerBackup = error.retainInstallerBackup === true;
     throw new Error(
       `Unable to install the published OrchCLI v${version} binary for ` +
         `${detected.platform}/${detected.arch}: ${error.message}`,
     );
   } finally {
-    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    if (!retainInstallerBackup)
+      fs.rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 }
 

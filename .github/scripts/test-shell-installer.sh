@@ -38,7 +38,8 @@ else
 fi
 CURL
 chmod 755 "$fixture/bin/curl"
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) binary='orchcli.exe'; asset='orchcli_windows_amd64.exe';; *) binary='orchcli'; asset='orchcli_linux_amd64';; esac
+case "$(uname -m)" in x86_64|amd64) arch=amd64;; arm64|aarch64) arch=arm64;; *) exit 2;; esac
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) binary='orchcli.exe'; asset="orchcli_windows_${arch}.exe";; Darwin) binary=orchcli; asset="orchcli_darwin_${arch}";; *) binary=orchcli; asset="orchcli_linux_${arch}";; esac
 export PATH="$fixture/bin:$PATH" ORCHCLI_VERSION=9.9.9 ORCHCLI_INSTALL_DIR="$fixture/install" ORCHCLI_NO_SUDO=1 TMPDIR="$fixture/tmp"
 printf '%s  %s\n' "$digest" "$asset" >"$fixture/checksums.txt"
 sh "$repo_root/install.sh" >"$fixture/positive.log"
