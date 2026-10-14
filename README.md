@@ -9,6 +9,12 @@ OrchCLI is a command-line tool for developing with the KubeOrch platform. It str
 
 `orchcli mcp` serves scoped read-only tools over stdio. Configure Core and a token through environment variables or a private token file; see [MCP configuration and supported tools](docs/READONLY-MCP.md). Source builds require Go 1.25 or newer. This feature does not publish a new binary automatically.
 
+## Current source and runtime evidence
+
+Current MCP/runtime changes require Go 1.25+ and a source build (`go build -o orchcli .`). Published installers and the embedded v0.0.3 image pins have separate release gates; a local candidate smoke does not verify a published release. See [Community runtime evidence and persistent credentials](docs/COMMUNITY-SMOKE.md).
+
+Run a fresh `orchcli init` outside an existing project directory. To refresh an existing project, change to its root first. `start`, `status`, and `stop` still discover that project from nested directories.
+
 ## Installation
 
 ### Native Install (Recommended)

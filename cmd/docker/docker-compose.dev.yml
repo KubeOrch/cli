@@ -1,15 +1,17 @@
+name: ${KUBEORCH_COMPOSE_PROJECT:-kubeorchestra}
+
 # Development mode - both UI and Core run on host
 # Only MongoDB runs in Docker
 
 services:
   mongodb:
     image: mongo:8.0@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a
-    container_name: kubeorchestra-mongodb-dev
+    container_name: ${KUBEORCH_MONGODB_CONTAINER:-kubeorchestra-mongodb-dev}
     restart: unless-stopped
     environment:
       MONGO_INITDB_DATABASE: kubeorchestra
     ports:
-      - "27017:27017"
+      - "127.0.0.1:${KUBEORCH_MONGO_PORT:-27017}:27017"
     volumes:
       - mongodb_data:/data/db
       - mongodb_config:/data/configdb
@@ -26,6 +28,6 @@ services:
 
 volumes:
   mongodb_data:
-    name: kubeorchestra_mongodb_data_dev
+    name: ${KUBEORCH_MONGODB_DATA_VOLUME:-kubeorchestra_mongodb_data_dev}
   mongodb_config:
-    name: kubeorchestra_mongodb_config_dev
+    name: ${KUBEORCH_MONGODB_CONFIG_VOLUME:-kubeorchestra_mongodb_config_dev}

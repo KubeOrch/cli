@@ -10,3 +10,5 @@
 npm/bin/orchcli-bin
 npm/bin/orchcli-bin.exe
 npm/bin/*.exe
+npm/scripts/*.test.js
+npm/scripts/fixtures/
