@@ -83,6 +83,8 @@ curl -sfL https://kubeorch.dev/install.sh | sh -s -- --uninstall
 | `orchcli status` | Check service status |
 | `orchcli exec <service> [command]` | Execute command in service container |
 | `orchcli debug` | Debug service connectivity |
+| `orchcli release verify` | Verify an explicitly trusted local compatibility manifest and declared binary files |
+| `orchcli release sign` | Sign a local manifest with an explicitly supplied existing Ed25519 key |
 
 ### Common Flags
 
@@ -168,6 +170,7 @@ cd core && go run .
 - [Configuration Management](docs/CONFIGURATION.md) - Config system with file locking
 - [Concurrent Operations](docs/CONCURRENT-OPERATIONS.md) - Parallel task execution
 - [Release Process](docs/RELEASE.md) - How to create releases
+- [Local Release Verification](docs/RELEASE-VERIFICATION.md) - Explicit local manifest signatures and artifact checks
 - [Publishing](docs/PUBLISHING.md) - NPM and GitHub release process
 - [Automated Release](docs/AUTOMATED-RELEASE.md) - CI/CD pipeline details
 
