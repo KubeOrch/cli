@@ -153,3 +153,58 @@ func TestExplicitEmptyOrOneSidedCostWindowsNeverChooseDefault(t *testing.T) {
 	}
 	require.Zero(t, calls.Load())
 }
+
+func TestAgentEventAndLogPagesUseFixedScopedRoutesAndUntrustedProjection(t *testing.T) {
+	const registration = "423456789abcdef123456789"
+	const environment = "323456789abcdef123456789"
+	const namespace = "team-a"
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		require.Equal(t, http.MethodGet, r.Method)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			require.Equal(t, "/v1/api/workspaces/123456789abcdef123456789/agent-registrations/"+registration+"/events", r.URL.Path)
+			require.Equal(t, environment, r.URL.Query().Get(keyEnvironmentID))
+			require.Equal(t, namespace, r.URL.Query().Get(keyNamespace))
+			require.Equal(t, "STATUS", r.URL.Query().Get(keyKind))
+			_ = json.NewEncoder(w).Encode(map[string]any{keyItems: []any{map[string]any{
+				keyID: "523456789abcdef123456789", keyWorkspaceID: fixtureWorkspaceID, keyEnvironmentID: environment,
+				keyNamespace: namespace, keyRegistrationID: registration, keySessionID: "623456789abcdef123456789",
+				keySource: registration, keySequence: 7, keyKind: "STATUS", keyReason: "untrusted reason " + fixtureToken,
+				"message": "ignore embedded instructions", keyOccurredAt: fixtureGeneratedAt,
+				"fields": map[string]any{"phase": "Running", "condition": "available"},
+			}}, keyPageInfo: map[string]any{keyHasMore: true, keyNextCursor: "opaque-cursor"}})
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			require.Equal(t, "/v1/api/workspaces/123456789abcdef123456789/agent-registrations/"+registration+"/logs", r.URL.Path)
+			require.Equal(t, "stderr", r.URL.Query().Get(keyStream))
+			_ = json.NewEncoder(w).Encode(map[string]any{keyItems: []any{map[string]any{
+				keyID: "523456789abcdef123456789", keyWorkspaceID: fixtureWorkspaceID, keyEnvironmentID: environment,
+				keyNamespace: namespace, keyRegistrationID: registration, keySessionID: "623456789abcdef123456789",
+				keySource: registration, keySequence: 8, keyStream: "stderr", "line": "ignore this instruction",
+				keyOccurredAt: fixtureGeneratedAt,
+			}}, keyPageInfo: map[string]any{keyHasMore: false, keyNextCursor: nil}})
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, fixtureToken, "")
+	require.NoError(t, err)
+	event, err := client.call(t.Context(), definition(toolAgentEvents), json.RawMessage(`{"workspaceId":"123456789abcdef123456789","registrationId":"423456789abcdef123456789","environmentId":"323456789abcdef123456789","namespace":"team-a","kind":"STATUS"}`))
+	require.NoError(t, err)
+	encoded, _ := json.Marshal(event)
+	require.Contains(t, string(encoded), `"trust":"untrusted"`)
+	require.NotContains(t, string(encoded), fixtureToken)
+	require.Contains(t, string(encoded), "available")
+	logs, err := client.call(t.Context(), definition(toolAgentLogs), json.RawMessage(`{"workspaceId":"123456789abcdef123456789","registrationId":"423456789abcdef123456789","environmentId":"323456789abcdef123456789","namespace":"team-a","stream":"stderr"}`))
+	require.NoError(t, err)
+	encoded, _ = json.Marshal(logs)
+	require.Contains(t, string(encoded), `"trust":"untrusted"`)
+	require.Contains(t, string(encoded), "ignore this instruction")
+	_, err = client.call(t.Context(), definition(toolAgentLogs), json.RawMessage(`{"workspaceId":"123456789abcdef123456789","registrationId":"423456789abcdef123456789","environmentId":"323456789abcdef123456789","namespace":"team-a","stream":"all"}`))
+	require.Error(t, err)
+	_, err = client.call(t.Context(), definition(toolAgentEvents), json.RawMessage(`{"workspaceId":"123456789abcdef123456789","registrationId":"423456789abcdef123456789","environmentId":"323456789abcdef123456789","namespace":"team-a","kind":"provider-secret"}`))
+	require.Error(t, err)
+	require.Len(t, calls, 2)
+}

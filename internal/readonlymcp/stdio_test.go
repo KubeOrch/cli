@@ -41,6 +41,15 @@ func helperCommand(t *testing.T, core, token string) *exec.Cmd {
 	command.Env = append(os.Environ(), "ORCHCLI_MCP_TEST_HELPER=1", "KUBEORCH_CORE_URL="+core, "KUBEORCH_API_TOKEN="+token, "KUBEORCH_API_TOKEN_FILE=")
 	return command
 }
+
+func toolNames(tools []*mcp.Tool) []string {
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
 func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 	entered, canceled := make(chan struct{}, 1), make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,12 +73,14 @@ func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 	defer session.Close()
 	list, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, list.Tools, 12)
+	require.Len(t, list.Tools, 14)
 	for _, tool := range list.Tools {
 		require.True(t, tool.Annotations.ReadOnlyHint)
 		require.NotContains(t, tool.Name, "exec")
 		require.NotContains(t, tool.Name, "apply")
 	}
+	require.Contains(t, toolNames(list.Tools), toolAgentEvents)
+	require.Contains(t, toolNames(list.Tools), toolAgentLogs)
 	result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{}})
 	require.NoError(t, callErr)
 	require.False(t, result.IsError)
@@ -225,7 +236,7 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 12)
+	require.Len(t, tools.Tools, 14)
 	for _, test := range []struct {
 		args   map[string]any
 		name   string
