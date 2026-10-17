@@ -61,6 +61,7 @@ type fakeDocker struct {
 	calls       [][]string
 	mutate      bool
 	failRestore bool
+	raceVolume  bool
 	restored    int
 }
 
@@ -119,6 +120,9 @@ func (f *fakeDocker) Run(ctx context.Context, args []string, input io.Reader, ou
 				k, v, _ := strings.Cut(args[i+1], "=")
 				labels[k] = v
 			}
+		}
+		if f.raceVolume {
+			labels["io.kubeorch.recovery.claim"] = "foreign-concurrent-claim"
 		}
 		f.volumes[name] = volumeState{Name: name, Driver: "local", Labels: labels, Options: map[string]string{}}
 		return nil
@@ -295,6 +299,21 @@ func TestRestoreValidatesBeforeTargetWritesAndKeepsFailureRecord(t *testing.T) {
 	_, err = restore(t.Context(), o, docker)
 	require.ErrorIs(t, err, ErrTarget)
 }
+func TestConcurrentTargetVolumeCreationClaimCannotBeAdopted(t *testing.T) {
+	dir, path, key, s, docker := sourceFixture(t)
+	input := filepath.Join(dir, "snapshot.kob")
+	_, err := create(t.Context(), path, key, input, docker)
+	require.NoError(t, err)
+	docker.raceVolume = true
+	target := filepath.Join(dir, "concurrent-target")
+	_, err = restore(t.Context(), RestoreOptions{Input: input, KeyFile: key, Target: target, TargetID: "11111111-2222-4333-8444-555555555555", ExpectedMongoImage: s.MongoImageID, DockerHost: s.DockerHost}, docker)
+	require.ErrorIs(t, err, ErrTarget)
+	require.Zero(t, docker.restored, "a volume created by another invocation must never receive archive input")
+	raw, err := os.ReadFile(filepath.Join(target, "recovery-state.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"state": "failed"`)
+}
+
 func TestScheduleDisabledDuplicateDueUnknownAndOwnedRetention(t *testing.T) {
 	dir, path, key, _, docker := sourceFixture(t)
 	schedule := Schedule{SchemaVersion: "kubeorch.backup-schedule.v1", ScheduleID: "11111111-2222-4333-8444-555555555555", SourceFile: path, KeyFile: key, OutputDirectory: dir, IntervalMinutes: 60, RetainCopies: 1}

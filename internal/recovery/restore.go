@@ -19,6 +19,7 @@ type Preparation struct {
 	ConfigVolume    string `json:"configVolume"`
 	State           string `json:"state"`
 	ServicesStarted bool   `json:"servicesStarted"`
+	CreationClaim   string `json:"creationClaim"`
 }
 
 func Restore(ctx context.Context, options RestoreOptions) (Result, error) {
@@ -59,12 +60,16 @@ func restore(ctx context.Context, o RestoreOptions, provided Runner) (result Res
 			return result, err
 		}
 	}
+	claim, claimErr := newID()
+	if claimErr != nil {
+		return result, claimErr
+	}
 	// Every byte and archive member has authenticated and validated before this
 	// point. A fresh target is the only externally visible write boundary.
 	if os.Mkdir(o.Target, 0700) != nil || Protect(o.Target, true) != nil {
 		return result, ErrTarget
 	}
-	state := Preparation{SchemaVersion: "kubeorch.recovery-preparation.v1", BackupID: m.BackupID, TargetID: o.TargetID, MongoImageID: m.MongoImageID, DataVolume: dataVolume, ConfigVolume: configVolume, State: "preparing", ServicesStarted: false}
+	state := Preparation{SchemaVersion: "kubeorch.recovery-preparation.v1", BackupID: m.BackupID, TargetID: o.TargetID, MongoImageID: m.MongoImageID, DataVolume: dataVolume, ConfigVolume: configVolume, State: "preparing", ServicesStarted: false, CreationClaim: claim}
 	statePath := filepath.Join(o.Target, "recovery-state.json")
 	save := func() error {
 		raw, _ := json.MarshalIndent(state, "", "  ")
@@ -93,7 +98,12 @@ func restore(ctx context.Context, o RestoreOptions, provided Runner) (result Res
 		}
 	}
 	for _, volume := range []string{dataVolume, configVolume} {
-		if err = createVolume(op, r, volume, o.TargetID); err != nil {
+		if err = createVolume(op, r, volume, o.TargetID, claim); err != nil {
+			return result, err
+		}
+	}
+	for _, volume := range []string{dataVolume, configVolume} {
+		if err = verifyVolumeClaim(op, r, volume, o.TargetID, claim); err != nil {
 			return result, err
 		}
 	}

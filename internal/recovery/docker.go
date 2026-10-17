@@ -243,15 +243,18 @@ func fileMember(name, file string) (Member, error) {
 	}
 	return Member{name, n, sum.String()}, nil
 }
-func createVolume(ctx context.Context, r Runner, name, id string) error {
+func createVolume(ctx context.Context, r Runner, name, id, claim string) error {
 	if volumeAbsent(ctx, r, name) != nil {
 		return ErrTarget
 	}
-	if r.Run(ctx, []string{"volume", "create", "--driver", "local", "--label", "io.kubeorch.recovery.id=" + id, "--label", "io.kubeorch.recovery.profile=" + Profile, name}, nil, io.Discard) != nil {
+	if r.Run(ctx, []string{"volume", "create", "--driver", "local", "--label", "io.kubeorch.recovery.id=" + id, "--label", "io.kubeorch.recovery.claim=" + claim, "--label", "io.kubeorch.recovery.profile=" + Profile, name}, nil, io.Discard) != nil {
 		return ErrDocker
 	}
+	return verifyVolumeClaim(ctx, r, name, id, claim)
+}
+func verifyVolumeClaim(ctx context.Context, r Runner, name, id, claim string) error {
 	var rows []volumeState
-	if dockerJSON(ctx, r, []string{"volume", "inspect", name}, &rows) != nil || len(rows) != 1 || rows[0].Name != name || rows[0].Driver != "local" || len(rows[0].Options) != 0 || rows[0].Labels["io.kubeorch.recovery.id"] != id || rows[0].Labels["io.kubeorch.recovery.profile"] != Profile {
+	if dockerJSON(ctx, r, []string{"volume", "inspect", name}, &rows) != nil || len(rows) != 1 || rows[0].Name != name || rows[0].Driver != "local" || len(rows[0].Options) != 0 || rows[0].Labels["io.kubeorch.recovery.id"] != id || rows[0].Labels["io.kubeorch.recovery.claim"] != claim || rows[0].Labels["io.kubeorch.recovery.profile"] != Profile {
 		return ErrTarget
 	}
 	return nil

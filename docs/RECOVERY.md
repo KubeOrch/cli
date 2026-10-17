@@ -97,6 +97,9 @@ rewrites a Mongo URI or starts a service. A failed preparation retains its state
 and owned partial outputs for explicit operator inspection; it never erases them
 or silently retries into that target. Safe JSON output identifies the exact new
 volume names and target directory, with `servicesStarted:false` in the record.
+Every invocation creates a fresh random creation claim. Both volume labels must
+match that invocation immediately after creation and again before extraction;
+concurrent attempts using the same target ID cannot adopt each other's volumes.
 
 Start the restored runtime separately with explicit isolated endpoints, the same
 Mongo image, matching Core/UI artifacts and recovered keys. Prove password login,
