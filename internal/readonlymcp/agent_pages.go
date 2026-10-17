@@ -66,6 +66,9 @@ func projectAgentPage(def toolDefinition, data map[string]any, args Arguments, n
 	if !ok || !validAgentSource(source, args) {
 		return nil, errResponse
 	}
+	if def.projection == keyAgentLogs && source[keyResource].(map[string]any)[keyResource] != "pods" {
+		return nil, errResponse
+	}
 	page, ok := data[keyPageInfo].(map[string]any)
 	if !ok || !closedObject(page, []string{keyHasMore, keyNextCursor}, nil) {
 		return nil, errResponse

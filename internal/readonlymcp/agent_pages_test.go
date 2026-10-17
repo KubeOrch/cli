@@ -160,6 +160,10 @@ func TestAgentPagesRejectUnsafePayloadsAndSourceMismatches(t *testing.T) {
 			data[keyReceivedAt] = time.Now().Add(-3 * time.Minute).UTC().Format(time.RFC3339)
 		}},
 		{"raw log line", true, func(data map[string]any) { data[keyItems].([]any)[0].(map[string]any)["text"] = "token=private" }},
+		{"unsupported Job log source", true, func(data map[string]any) {
+			resource := data[keySource].(map[string]any)[keyResource].(map[string]any)
+			resource["group"], resource[keyResource] = "batch", "jobs"
+		}},
 		{"unknown log event", true, func(data map[string]any) { data[keyItems].([]any)[0].(map[string]any)["eventCode"] = "token=private" }},
 		{"log untrusted false", true, func(data map[string]any) { data[keyItems].([]any)[0].(map[string]any)[keyUntrusted] = false }},
 		{"log invalid duration", true, func(data map[string]any) { data[keyItems].([]any)[0].(map[string]any)["durationMs"] = 300001 }},
