@@ -244,6 +244,63 @@ func TestActualStdioAgentPagesAndCancellation(t *testing.T) {
 	require.NotContains(t, diagnostics.String(), fixtureToken)
 }
 
+// Parent-owned live acceptance supplies an already built CLI and a private
+// explicit scoped API-token fixture. This test never bootstraps accounts or
+// changes a workspace, registration, token or Kubernetes resource.
+func TestActualCLIStdioAgentEvidenceFixture(t *testing.T) {
+	file, binary := os.Getenv("MCP_AGENT_TEST_FIXTURE_FILE"), os.Getenv("MCP_AGENT_TEST_BINARY")
+	if file == "" || binary == "" {
+		t.Skip("set MCP_AGENT_TEST_FIXTURE_FILE and MCP_AGENT_TEST_BINARY for real Core Agent evidence acceptance")
+	}
+	raw, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var fixture struct {
+		CoreURL        string `json:"coreUrl"`
+		Token          string `json:"token"`
+		WorkspaceID    string `json:"workspaceId"`
+		EnvironmentID  string `json:"environmentId"`
+		RegistrationID string `json:"registrationId"`
+		Namespace      string `json:"namespace"`
+		ResourceID     string `json:"resourceId"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	tokenFile := filepath.Join(t.TempDir(), "agent-evidence-token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte(fixture.Token), 0600))
+	command := exec.CommandContext(t.Context(), binary, "mcp")
+	command.Env = append(os.Environ(), "KUBEORCH_CORE_URL="+fixture.CoreURL, "KUBEORCH_API_TOKEN=", "KUBEORCH_API_TOKEN_FILE="+tokenFile)
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "actual-agent-evidence-fixture", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+	require.NoError(t, err)
+	defer session.Close()
+	args := map[string]any{keyWorkspaceID: fixture.WorkspaceID, keyEnvironmentID: fixture.EnvironmentID, keyRegistrationID: fixture.RegistrationID, keyNamespace: fixture.Namespace, keyResourceID: fixture.ResourceID}
+	expectDenied := os.Getenv("MCP_AGENT_TEST_EXPECT_DENIED") == "1"
+	for _, name := range []string{toolAgentEvents, toolAgentLogs} {
+		result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, callErr)
+		require.Equal(t, expectDenied, result.IsError, name)
+		encoded, _ := json.Marshal(result)
+		require.NotContains(t, string(encoded), fixture.Token)
+		if !expectDenied {
+			require.Contains(t, string(encoded), fixture.ResourceID)
+			require.Contains(t, string(encoded), `untrusted`)
+		}
+	}
+	if !expectDenied {
+		args[keyNamespace] = "mcp-denied-namespace"
+		for _, name := range []string{toolAgentEvents, toolAgentLogs} {
+			result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+			require.NoError(t, callErr)
+			require.True(t, result.IsError, name)
+		}
+	}
+	require.NotContains(t, diagnostics.String(), fixture.Token)
+	require.NotContains(t, diagnostics.String(), "Bearer")
+}
+
 // Optional live acceptance uses the root-owned local fixture without printing
 // its token. Run after the current Core/context candidate is started.
 func TestActualCLIStdioCoreFixture(t *testing.T) {

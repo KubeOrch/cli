@@ -125,7 +125,19 @@ $env:MCP_TEST_CORE_URL='http://127.0.0.1:31113'
 # Enable only after the matching context API candidate is running:
 $env:MCP_TEST_CONTEXT='1'
 go test ./internal/readonlymcp -run TestActualCLIStdioCoreFixture -count=1 -v
+
+# Agent evidence acceptance uses a private explicit API-token fixture and
+# the parent's already built candidate CLI; it never changes server state.
+$env:MCP_AGENT_TEST_FIXTURE_FILE='D:/private-fixture/mcp-agent.json'
+$env:MCP_AGENT_TEST_BINARY='D:/private-fixture/orchcli.exe'
+go test ./internal/readonlymcp -run '^TestActualCLIStdioAgentEvidenceFixture$' -count=1 -v
 ```
+
+The Agent acceptance fixture contains only `coreUrl`, `token`, `workspaceId`,
+`environmentId`, `registrationId`, `namespace` and `resourceId`. Keep the file
+private. It exercises both finite tools and denied namespaces through the
+actual CLI process. Set `MCP_AGENT_TEST_EXPECT_DENIED=1` to verify the same
+private credential after the parent revokes it or narrows its current grants.
 
 The optional acceptance reads only the explicit disposable fixture file and
 runs the actual built CLI over stdio against Core. Unit/transport acceptance
