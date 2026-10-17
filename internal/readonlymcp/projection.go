@@ -102,6 +102,7 @@ func project(kind string, data map[string]any) (map[string]any, error) {
 	}
 	return nil, errResponse
 }
+
 func stringList(value any, limit int) ([]string, error) {
 	items, ok := value.([]any)
 	if !ok || len(items) > limit {
