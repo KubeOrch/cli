@@ -132,6 +132,7 @@ func (f *fakeDocker) Run(ctx context.Context, args []string, input io.Reader, ou
 			return err
 		}
 		require.NotContains(f.t, joined, ",readonly")
+		require.Contains(f.t, joined, "--interactive")
 		if f.failRestore {
 			return ErrDocker
 		}

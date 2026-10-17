@@ -107,6 +107,11 @@ not authorize resuming an unknown outbound action. A signed release manifest
 authenticates its declared artifact metadata; it does not prove database format
 or key compatibility, successful recovery, production trust or an upgrade path.
 
+Restored volumes use files created by the capability-free root archive helper.
+Start the stock official Mongo entrypoint normally so its usual volume ownership
+initialization runs before it drops to the Mongo service user. Do not replace it
+with a direct unprivileged `mongod` invocation against freshly prepared volumes.
+
 ## Explicit one-shot scheduling
 
 An external operator scheduler may invoke `backup schedule run-once`; the CLI

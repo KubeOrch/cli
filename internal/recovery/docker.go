@@ -264,6 +264,7 @@ func restoreVolume(ctx context.Context, r Runner, m Manifest, file, name, id str
 	}
 	defer f.Close()
 	args := helperArgs(m.MongoImageID, "kubeorch-restore-"+id+"-"+strings.TrimPrefix(filepath.Base(file), "mongo-"), "restore", id, name, false, 0, 0)
+	args = append(args[:2], append([]string{"--interactive"}, args[2:]...)...)
 	args = append(args, "-C", "/snapshot", "--no-same-owner", "--no-same-permissions", "-xzf", "-")
 	return r.Run(ctx, args, f, io.Discard)
 }
