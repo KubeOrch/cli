@@ -73,7 +73,7 @@ func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 	defer session.Close()
 	list, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, list.Tools, 14)
+	require.Len(t, list.Tools, 15)
 	for _, tool := range list.Tools {
 		require.True(t, tool.Annotations.ReadOnlyHint)
 		require.NotContains(t, tool.Name, "exec")
@@ -81,6 +81,7 @@ func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 	}
 	require.Contains(t, toolNames(list.Tools), toolAgentEvents)
 	require.Contains(t, toolNames(list.Tools), toolAgentLogs)
+	require.Contains(t, toolNames(list.Tools), toolDeploymentRollout)
 	result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: keyKubeorchlistworkspaces, Arguments: map[string]any{}})
 	require.NoError(t, callErr)
 	require.False(t, result.IsError)
@@ -386,7 +387,7 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 14)
+	require.Len(t, tools.Tools, 15)
 	for _, test := range []struct {
 		args   map[string]any
 		name   string
