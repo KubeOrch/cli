@@ -287,6 +287,13 @@ func TestActualCLIStdioAgentEvidenceFixture(t *testing.T) {
 		if !expectDenied {
 			require.Contains(t, string(encoded), fixture.ResourceID)
 			require.Contains(t, string(encoded), `untrusted`)
+			structured, ok := result.StructuredContent.(map[string]any)
+			require.True(t, ok, name)
+			page, ok := structured["data"].(map[string]any)
+			require.True(t, ok, name)
+			items, ok := page[keyItems].([]any)
+			require.True(t, ok, name)
+			require.NotEmpty(t, items, "live fixture must contain actual Agent evidence")
 		}
 	}
 	if !expectDenied {
