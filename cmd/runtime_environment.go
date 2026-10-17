@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/flock"
+	"github.com/kubeorch/cli/internal/recovery"
 )
 
 const containerCoreEnvironmentFilename = "core.env"
@@ -86,29 +87,7 @@ func ensureRuntimeCredentials(target string) error {
 }
 
 func validContainerCoreEnvironment(content string) bool {
-	values := make(map[string]string)
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, found := strings.Cut(line, "=")
-		if !found {
-			return false
-		}
-		if _, exists := values[key]; exists {
-			return false
-		}
-		values[key] = value
-	}
-	for _, key := range []string{"KUBEORCH_JWT_SECRET", "KUBEORCH_ENCRYPTION_KEY", "KUBEORCH_INVITE_CODE"} {
-		value := values[key]
-		decoded, err := hex.DecodeString(value)
-		if err != nil || len(decoded) != secretKeyBytes || strings.Count(value, value[:1]) == len(value) {
-			return false
-		}
-	}
-	return values["KUBEORCH_REGENERATE_INVITE_AFTER_SIGNUP"] == "false"
+	return recovery.ValidCoreEnvironment(content)
 }
 
 func realRuntimeAncestors(path string) bool {
