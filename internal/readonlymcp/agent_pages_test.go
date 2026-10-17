@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const fixtureAgentResourceID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const fixtureAgentResourceID = "9909d1e62aeb64d8d99d02422affb475759ed41e17bb616849be98a1ad64fa81"
 
 func agentArguments() map[string]any {
 	return map[string]any{keyWorkspaceID: fixtureWorkspaceID, keyRegistrationID: fixtureLiteral423456789abcdef123456789, keyEnvironmentID: fixtureLiteral323456789abcdef123456789, keyNamespace: "team-a", keyResourceID: fixtureAgentResourceID}
@@ -135,6 +135,16 @@ func TestAgentPagesRejectUnsafePayloadsAndSourceMismatches(t *testing.T) {
 		}},
 		{"foreign namespace", false, func(data map[string]any) { data[keySource].(map[string]any)[keyNamespace] = "foreign" }},
 		{"foreign resource", false, func(data map[string]any) { data[keySource].(map[string]any)[keyResourceID] = strings.Repeat("f", 64) }},
+		{"requested hash with foreign resource name", false, func(data map[string]any) {
+			data[keySource].(map[string]any)[keyResource].(map[string]any)[keyName] = "foreign-pod"
+		}},
+		{"duplicate event identity", false, func(data map[string]any) {
+			raw, _ := json.Marshal(data[keyItems].([]any)[0])
+			var other map[string]any
+			_ = json.Unmarshal(raw, &other)
+			other[keySequence] = float64(2)
+			data[keyItems] = append(data[keyItems].([]any), other)
+		}},
 		{"foreign UID in item", false, func(data map[string]any) {
 			raw, _ := json.Marshal(data[keySource])
 			var other map[string]any

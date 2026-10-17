@@ -1,6 +1,8 @@
 package readonlymcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"regexp"
@@ -93,6 +95,7 @@ func projectAgentPage(def toolDefinition, data map[string]any, args Arguments, n
 	}
 	projected := make([]any, 0, len(items))
 	seen := map[float64]bool{}
+	eventIDs := map[string]bool{}
 	for _, value := range items {
 		row, valid := value.(map[string]any)
 		if !valid {
@@ -106,6 +109,12 @@ func projectAgentPage(def toolDefinition, data map[string]any, args Arguments, n
 		var out map[string]any
 		if def.projection == keyAgentEvents {
 			out, valid = projectAgentEvent(row, source, args, now)
+			if id, ok := row["eventId"].(string); ok {
+				if eventIDs[id] {
+					return nil, errResponse
+				}
+				eventIDs[id] = true
+			}
 		} else {
 			out, valid = projectAgentLog(row, args, now)
 		}
@@ -155,7 +164,12 @@ func validAgentSource(source map[string]any, args Arguments) bool {
 			return false
 		}
 	}
-	return true
+	groupVersion := resource["version"].(string)
+	if group != "" {
+		groupVersion = group + "/" + groupVersion
+	}
+	hash := sha256.Sum256([]byte(groupVersion + "\x00" + resource[keyResource].(string) + "\x00" + args.Namespace + "\x00" + name))
+	return hex.EncodeToString(hash[:]) == args.ResourceID
 }
 
 func projectAgentSource(source map[string]any) map[string]any {
