@@ -22,6 +22,7 @@ type Arguments struct {
 	ClusterID      string `json:"clusterId"`
 	RegistrationID string `json:"registrationId"`
 	ResourceID     string `json:"resourceId"`
+	ResourceUID    string `json:"resourceUid"`
 	ComponentID    string `json:"componentId"`
 	IntegrationID  string `json:"integrationId"`
 	Cursor         string `json:"cursor"`
@@ -115,6 +116,12 @@ var definitions = []toolDefinition{
 		keyAgentLogs,
 		[]string{keyWorkspaceID, keyRegistrationID, keyEnvironmentID, keyNamespace, keyResourceID},
 		[]string{keyStart, keyEnd, keyLimit, keyCursor}},
+	{toolDeploymentRollout,
+		"Read current Deployment controller rollout evidence for an explicit namespace, Agent registration and immutable Deployment UID. Missing evidence is unknown; controller completion is not application or release success.",
+		"/workspaces/{workspaceId}/agent-registrations/{registrationId}/rollouts/deployments/{resourceId}",
+		keyRollout,
+		[]string{keyWorkspaceID, keyRegistrationID, keyEnvironmentID, keyNamespace, keyResourceID, keyResourceUID},
+		nil},
 	{"kubeorch_application_explain",
 		"Explain scoped observed evidence using deterministic Core rules; no provider-generated inference or execution.",
 		"/workspaces/{workspaceId}/applications/{applicationId}/explain",
@@ -154,6 +161,8 @@ func inputSchema(def toolDefinition) map[string]any {
 			schema["pattern"] = idPattern.String()
 		case keyResourceID:
 			schema["pattern"] = resourcePattern.String()
+		case keyResourceUID:
+			schema["minLength"], schema["maxLength"] = 1, 128
 		case keyLimit:
 			schema = map[string]any{keyType: "integer", "minimum": 1, "maximum": maxPageSize}
 			if isAgentPage(def) {
@@ -232,6 +241,9 @@ func (c *Client) call(ctx context.Context, def toolDefinition, raw json.RawMessa
 	if err = validateWindow(args); err != nil {
 		return nil, err
 	}
+	if isRollout(def) && (!namespacePattern.MatchString(args.Namespace) || !boundedIdentity(args.ResourceUID, 128) || args.ResourceID == strings.Repeat("0", 64)) {
+		return nil, errors.New("rollout requires a current namespace, resource key and immutable resource UID")
+	}
 	if isAgentPage(def) && validateAgentWindow(args) != nil {
 		return nil, errors.New("Agent start and end must be a window of at most five minutes within the last fifteen minutes")
 	}
@@ -243,7 +255,7 @@ func (c *Client) call(ctx context.Context, def toolDefinition, raw json.RawMessa
 	}
 	path, query := requestSelection(def, args, allowed)
 	responseLimit := MaxResponseBytes
-	if isAgentPage(def) {
+	if isAgentPage(def) || isRollout(def) {
 		responseLimit = maxAgentResponseBytes
 	}
 	data, err := c.getWithLimit(ctx, path, query, responseLimit)
@@ -254,7 +266,9 @@ func (c *Client) call(ctx context.Context, def toolDefinition, raw json.RawMessa
 		return nil, errResponse
 	}
 	var projected map[string]any
-	if isAgentPage(def) {
+	if isRollout(def) {
+		projected, err = projectRollout(data, args, time.Now())
+	} else if isAgentPage(def) {
 		projected, err = projectAgentPage(def, data, args, time.Now())
 	} else {
 		projected, err = project(def.projection, data)
@@ -394,6 +408,9 @@ func requestSelection(def toolDefinition, args Arguments, allowed map[string]boo
 	}
 	if isAgentPage(def) {
 		query.Set(keyResourceID, args.ResourceID)
+	}
+	if isRollout(def) {
+		query.Set(keyResourceUID, args.ResourceUID)
 	}
 	if args.Namespace != "" {
 		query.Set(keyNamespace, args.Namespace)
