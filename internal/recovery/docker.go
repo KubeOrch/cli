@@ -244,8 +244,7 @@ func fileMember(name, file string) (Member, error) {
 	return Member{name, n, sum.String()}, nil
 }
 func createVolume(ctx context.Context, r Runner, name, id string) error {
-	var existing bytes.Buffer
-	if r.Run(ctx, []string{"volume", "inspect", name}, nil, &existing) == nil {
+	if volumeAbsent(ctx, r, name) != nil {
 		return ErrTarget
 	}
 	if r.Run(ctx, []string{"volume", "create", "--driver", "local", "--label", "io.kubeorch.recovery.id=" + id, "--label", "io.kubeorch.recovery.profile=" + Profile, name}, nil, io.Discard) != nil {
@@ -253,6 +252,17 @@ func createVolume(ctx context.Context, r Runner, name, id string) error {
 	}
 	var rows []volumeState
 	if dockerJSON(ctx, r, []string{"volume", "inspect", name}, &rows) != nil || len(rows) != 1 || rows[0].Name != name || rows[0].Driver != "local" || len(rows[0].Options) != 0 || rows[0].Labels["io.kubeorch.recovery.id"] != id || rows[0].Labels["io.kubeorch.recovery.profile"] != Profile {
+		return ErrTarget
+	}
+	return nil
+}
+
+func volumeAbsent(ctx context.Context, r Runner, name string) error {
+	var listing bytes.Buffer
+	if r.Run(ctx, []string{"volume", "ls", "--quiet", "--filter", "name=^" + name + "$"}, nil, &limitWriter{&listing, 1 << 20}) != nil {
+		return ErrDocker
+	}
+	if strings.TrimSpace(listing.String()) != "" {
 		return ErrTarget
 	}
 	return nil

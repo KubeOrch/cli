@@ -54,6 +54,11 @@ func restore(ctx context.Context, o RestoreOptions, provided Runner) (result Res
 	if err != nil || platform != m.Platform {
 		return result, ErrInvalid
 	}
+	for _, volume := range []string{dataVolume, configVolume} {
+		if err = volumeAbsent(op, r, volume); err != nil {
+			return result, err
+		}
+	}
 	// Every byte and archive member has authenticated and validated before this
 	// point. A fresh target is the only externally visible write boundary.
 	if os.Mkdir(o.Target, 0700) != nil || Protect(o.Target, true) != nil {

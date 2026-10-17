@@ -104,6 +104,13 @@ func (f *fakeDocker) Run(ctx context.Context, args []string, input io.Reader, ou
 			return errors.New("not found")
 		}
 		return encode([]volumeState{v})
+	case "volume ls":
+		name := strings.TrimSuffix(strings.TrimPrefix(args[len(args)-1], "name=^"), "$")
+		if _, found := f.volumes[name]; found {
+			_, err := io.WriteString(output, name+"\n")
+			return err
+		}
+		return nil
 	case "volume create":
 		name := args[len(args)-1]
 		labels := map[string]string{}
@@ -271,6 +278,13 @@ func TestRestoreValidatesBeforeTargetWritesAndKeepsFailureRecord(t *testing.T) {
 	_, err = os.Stat(target)
 	require.True(t, os.IsNotExist(err))
 	o.KeyFile = key
+	occupied := "kubeorch-recovery-" + o.TargetID + "-data"
+	docker.volumes[occupied] = volumeState{Name: occupied, Driver: "local"}
+	_, err = restore(t.Context(), o, docker)
+	require.ErrorIs(t, err, ErrTarget)
+	_, err = os.Stat(target)
+	require.True(t, os.IsNotExist(err), "occupied volume must be refused before target writes")
+	delete(docker.volumes, occupied)
 	docker.failRestore = true
 	_, err = restore(t.Context(), o, docker)
 	require.Error(t, err)

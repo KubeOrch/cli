@@ -33,6 +33,7 @@ func validateVolumeArchive(file string) error {
 	reader := tar.NewReader(gz)
 	var total int64
 	count := 0
+	seen := map[string]bool{}
 	for {
 		header, err := reader.Next()
 		if err == io.EOF {
@@ -42,6 +43,14 @@ func validateVolumeArchive(file string) error {
 			return ErrInvalid
 		}
 		count++
+		name := strings.TrimSuffix(strings.TrimPrefix(header.Name, "./"), "/")
+		if name == "" {
+			name = "."
+		}
+		if seen[name] {
+			return ErrInvalid
+		}
+		seen[name] = true
 		total += header.Size
 		if count > 65536 || total > 8<<30 {
 			return ErrInvalid
