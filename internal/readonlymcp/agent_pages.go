@@ -39,7 +39,7 @@ func validateAgentWindow(args Arguments) error {
 	start, first := time.Parse(time.RFC3339, args.Start)
 	end, second := time.Parse(time.RFC3339, args.End)
 	now := time.Now()
-	if first != nil || second != nil || !end.After(start) || end.Sub(start) > 5*time.Minute || start.Before(now.Add(-15*time.Minute)) || end.After(now.Add(time.Minute)) {
+	if first != nil || second != nil || !end.After(start) || end.Sub(start) > 5*time.Minute || start.Before(now.Add(-15*time.Minute)) || end.After(now.Add(5*time.Second)) {
 		return errResponse
 	}
 	return nil
@@ -144,7 +144,15 @@ func validAgentSource(source map[string]any, args Arguments) bool {
 	}
 	name, ok := resource[keyName].(string)
 	uid, uidOK := resource["uid"].(string)
-	return ok && uidOK && resourceNamePattern.MatchString(name) && boundedIdentity(uid, 128)
+	if !ok || !uidOK || !resourceNamePattern.MatchString(name) || !boundedIdentity(uid, 128) {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if !namespacePattern.MatchString(label) {
+			return false
+		}
+	}
+	return true
 }
 
 func projectAgentSource(source map[string]any) map[string]any {
@@ -165,7 +173,7 @@ func projectAgentEvent(row, source map[string]any, args Arguments, now time.Time
 		return nil, false
 	}
 	state, ok := row["state"].(map[string]any)
-	if !ok || !closedObject(state, nil, []string{keyPhase, "ready", "reasonCode", "desiredReplicas", "availableReplicas", keyObservedGeneration}) {
+	if !ok || !closedObject(state, []string{keyPhase}, []string{"ready", "reasonCode", "desiredReplicas", "availableReplicas", keyObservedGeneration}) {
 		return nil, false
 	}
 	if phase, present := state[keyPhase]; present && !oneOf(phase, "Pending", "Running", "Succeeded", "Failed", "Unknown", "Active", "Terminating") {
@@ -230,7 +238,7 @@ func boundedTime(value any, now time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, raw)
-	return at, err == nil && !at.IsZero() && !at.After(now.Add(time.Minute))
+	return at, err == nil && !at.IsZero() && !at.After(now.Add(5*time.Second))
 }
 
 func closedObject(value map[string]any, required, optional []string) bool {
