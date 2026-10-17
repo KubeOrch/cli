@@ -2,8 +2,6 @@ package readonlymcp
 
 import (
 	"encoding/json"
-	"strings"
-	"unicode/utf8"
 )
 
 func text(value any) map[string]any {
@@ -95,10 +93,6 @@ func project(kind string, data map[string]any) (map[string]any, error) {
 			return nil, err
 		}
 		return map[string]any{keyCluster: metadata(keyCluster, cluster), keyItems: items}, nil
-	case keyAgentEvents:
-		return agentEventPageProjection(data)
-	case keyAgentLogs:
-		return agentLogPageProjection(data)
 	case keyContext:
 		return contextProjection(data)
 	case keyInsights:
@@ -107,116 +101,6 @@ func project(kind string, data map[string]any) (map[string]any, error) {
 		return costProjection(data)
 	}
 	return nil, errResponse
-}
-
-func agentEventPageProjection(data map[string]any) (map[string]any, error) {
-	items, err := rows(data[keyItems], maxPageSize, func(row map[string]any) map[string]any {
-		if !hasFields(row, keyID, keyWorkspaceID, keyEnvironmentID, keyNamespace, keyRegistrationID, keySessionID, keySource, keySequence, keyKind, keyOccurredAt) {
-			return map[string]any{"__invalid": true}
-		}
-		out := pick(row, keyID, keyWorkspaceID, keyEnvironmentID, keyRegistrationID, keySessionID, keySequence, keyOccurredAt)
-		for _, field := range []struct {
-			key string
-			max int
-		}{
-			{keyNamespace, 253}, {keySource, 128}, {keyKind, 128}, {keyReason, 256}, {"message", 4096},
-		} {
-			key := field.key
-			if value, present := row[key]; present {
-				bounded, valid := boundedUntrusted(value, field.max)
-				if !valid {
-					return map[string]any{"__invalid": true}
-				}
-				out[key] = bounded
-			}
-		}
-		if fields, ok := row["fields"].(map[string]any); ok {
-			if len(fields) > 16 {
-				return map[string]any{"__invalid": true}
-			}
-			safe := map[string]any{}
-			for key, value := range fields {
-				if key == "" || len(key) > 64 {
-					return map[string]any{"__invalid": true}
-				}
-				bounded, valid := boundedUntrusted(value, 256)
-				if !valid {
-					return map[string]any{"__invalid": true}
-				}
-				safe[key] = bounded
-			}
-			out["fields"] = safe
-		}
-		return out
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		row, ok := item.(map[string]any)
-		if !ok {
-			return nil, errResponse
-		}
-		if _, invalid := row["__invalid"]; invalid {
-			return nil, errResponse
-		}
-	}
-	return map[string]any{keySchemaVersion: "kubeorch.agent.events.v1", keyItems: items, keyPageInfo: pageInfo(data)}, nil
-}
-
-func agentLogPageProjection(data map[string]any) (map[string]any, error) {
-	items, err := rows(data[keyItems], maxPageSize, func(row map[string]any) map[string]any {
-		if !hasFields(row, keyID, keyWorkspaceID, keyEnvironmentID, keyNamespace, keyRegistrationID, keySessionID, keySource, keySequence, keyStream, "line", keyOccurredAt) {
-			return map[string]any{"__invalid": true}
-		}
-		out := pick(row, keyID, keyWorkspaceID, keyEnvironmentID, keyRegistrationID, keySessionID, keySequence, keyOccurredAt)
-		for _, field := range []struct {
-			key string
-			max int
-		}{
-			{keyNamespace, 253}, {keySource, 128}, {keyStream, 32}, {"line", 16 * 1024},
-		} {
-			key := field.key
-			if value, present := row[key]; present {
-				bounded, valid := boundedUntrusted(value, field.max)
-				if !valid || key == keyStream && bounded[keyValue] != "stdout" && bounded[keyValue] != "stderr" {
-					return map[string]any{"__invalid": true}
-				}
-				out[key] = bounded
-			}
-		}
-		return out
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		row, ok := item.(map[string]any)
-		if !ok {
-			return nil, errResponse
-		}
-		if _, invalid := row["__invalid"]; invalid {
-			return nil, errResponse
-		}
-	}
-	return map[string]any{keySchemaVersion: "kubeorch.agent.logs.v1", keyItems: items, keyPageInfo: pageInfo(data)}, nil
-}
-
-func boundedUntrusted(value any, max int) (map[string]any, bool) {
-	s, ok := value.(string)
-	if !ok || len(s) > max || !utf8.ValidString(s) || strings.ContainsRune(s, '\x00') {
-		return nil, false
-	}
-	return text(s), true
-}
-
-func hasFields(row map[string]any, keys ...string) bool {
-	for _, key := range keys {
-		if _, ok := row[key]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func stringList(value any, limit int) ([]string, error) {

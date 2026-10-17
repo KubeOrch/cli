@@ -29,7 +29,7 @@ func TestMCPServerProcess(t *testing.T) {
 	if err != nil {
 		os.Exit(2)
 	}
-	err = NewServer(client, keyFixture).Run(context.Background(), &mcp.StdioTransport{MaxLineLength: MaxInputBytes})
+	err = NewServer(client, keyFixture).Run(context.Background(), NewStdioTransport())
 	if err != nil {
 		os.Exit(3)
 	}
@@ -155,6 +155,92 @@ func TestActualLegacyInitializeHandshakeAndMalformedJSON(t *testing.T) {
 		t.Fatal("invalid JSON did not close stdio")
 	}
 	require.NotContains(t, diagnostics.String(), "malformed-json-secret")
+	require.NotContains(t, diagnostics.String(), fixtureToken)
+}
+
+func TestActualStdioRejectsDuplicateProtocolKeys(t *testing.T) {
+	command := helperCommand(t, "http://127.0.0.1:1", fixtureToken)
+	stdin, err := command.StdinPipe()
+	require.NoError(t, err)
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	require.NoError(t, command.Start())
+	defer command.Process.Kill()
+	_, err = fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","method":"private-duplicate-secret","params":{}}`)
+	require.NoError(t, err)
+	require.NoError(t, stdin.Close())
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("ambiguous JSON did not close stdio")
+	}
+	require.NotContains(t, diagnostics.String(), "private-duplicate-secret")
+	require.NotContains(t, diagnostics.String(), fixtureToken)
+}
+
+func TestActualStdioAgentPagesAndCancellation(t *testing.T) {
+	entered, canceled := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get(keyCursor) == "cancel-agent-page" {
+			entered <- struct{}{}
+			<-r.Context().Done()
+			canceled <- struct{}{}
+			return
+		}
+		_ = json.NewEncoder(w).Encode(agentFixture(strings.HasSuffix(r.URL.Path, "/logs"), time.Now()))
+	}))
+	defer server.Close()
+	command := helperCommand(t, server.URL, fixtureToken)
+	var diagnostics bytes.Buffer
+	command.Stderr = &diagnostics
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent-stdio-test", Version: "1"}, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+	require.NoError(t, err)
+	defer session.Close()
+	for _, name := range []string{toolAgentEvents, toolAgentLogs} {
+		result, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: agentArguments()})
+		require.NoError(t, callErr)
+		require.False(t, result.IsError)
+		encoded, _ := json.Marshal(result)
+		require.NotContains(t, string(encoded), fixtureToken)
+		require.Contains(t, string(encoded), fixtureAgentResourceID)
+	}
+	bad := agentArguments()
+	bad["follow"] = true
+	rejected, err := session.CallTool(ctx, &mcp.CallToolParams{Name: toolAgentLogs, Arguments: bad})
+	require.NoError(t, err)
+	require.True(t, rejected.IsError)
+	_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "kubeorch_pod_logs", Arguments: agentArguments()})
+	require.Error(t, err)
+	callCtx, callCancel := context.WithCancel(ctx)
+	completed := make(chan error, 1)
+	args := agentArguments()
+	args[keyCursor] = "cancel-agent-page"
+	go func() {
+		_, callErr := session.CallTool(callCtx, &mcp.CallToolParams{Name: toolAgentLogs, Arguments: args})
+		completed <- callErr
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Agent page did not reach Core")
+	}
+	callCancel()
+	select {
+	case <-completed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Agent page MCP cancellation stalled")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Agent page cancellation did not reach Core")
+	}
 	require.NotContains(t, diagnostics.String(), fixtureToken)
 }
 

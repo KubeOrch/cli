@@ -48,8 +48,8 @@ to this process without a restart. There is no client-side permission cache.
 | `kubeorch_list_resources` | `workspaceId`, `clusterId` | none | `resources:read` |
 | `kubeorch_get_resource` | `workspaceId`, `clusterId`, `resourceId` | none | `resources:read` |
 | `kubeorch_application_context` | `workspaceId`, `applicationId` | `componentId` | `context:read` |
-| `kubeorch_agent_events_page` | `workspaceId`, `registrationId`, `environmentId`, `namespace` | `kind`, `start`, `end`, `limit`, `cursor` | `agents:read` |
-| `kubeorch_agent_log_page` | `workspaceId`, `registrationId`, `environmentId`, `namespace` | `stream`, `start`, `end`, `limit`, `cursor` | `agents:read` |
+| `kubeorch_agent_events_page` | `workspaceId`, `registrationId`, `environmentId`, `namespace`, `resourceId` | `start`, `end`, `limit`, `cursor` | `agents:events:read` |
+| `kubeorch_agent_log_page` | `workspaceId`, `registrationId`, `environmentId`, `namespace`, `resourceId` | `start`, `end`, `limit`, `cursor` | `agents:logs:read` |
 | `kubeorch_application_explain` | `workspaceId`, `applicationId` | `componentId` | `insights:read` |
 | `kubeorch_application_diagnose` | `workspaceId`, `applicationId` | `componentId` | `insights:read` |
 | `kubeorch_application_costs` | `workspaceId`, `applicationId`, `integrationId` | `start`, `end`, `limit` | `costs:read` |
@@ -65,17 +65,26 @@ every included namespace; unavailable amounts never mean zero.
 
 Agent event and log pages use the fixed registration-scoped routes
 `GET /v1/api/workspaces/{workspaceId}/agent-registrations/{registrationId}/events`
-and `/logs`. `registrationId` is the explicit Agent source identity; Core also
-requires the environment and namespace on every page request and rechecks the
-current registration session and workspace scope. Event `kind` and log
-`stream` are bounded filters (`stdout` or `stderr` for streams). A page defaults
-to 25 rows, caps at 100 and never follows a cursor automatically. `start` and
-`end`, when supplied, must be an explicit RFC3339 window no longer than seven
-days. Event messages, reasons, source names, namespaces and log lines are
-returned as `{value,trust:"untrusted"}`. Event fields are bounded safe scalar
-values and are also marked untrusted. The opaque cursor is returned only for
-the caller to provide to the same source-scoped tool; it is never decoded or
-modified by the CLI.
+and `/logs`. `registrationId` is the explicit Agent source identity;
+`resourceId` is the opaque 64-character inventory key for one current Pod or
+Job UID. Core requires the environment and namespace on every request and
+rechecks current membership, explicit API-token scope, registration session,
+and exact resource identity. These two tools default to 20 rows and cap at 50.
+`start` and `end`, when supplied, must form a window no longer than five
+minutes within the last fifteen minutes. Cursors cap at 4 KiB; the CLI returns
+them without decoding, modifying, or automatically following them.
+
+Event results retain only the versioned positive Pod/Job state and fixed kind,
+phase, reason-code and integer catalogs. Log results require the opt-in
+`kubeorch.workload-log.v1` policy and retain only timestamp, fixed level and
+event code, count and duration facts. Raw log lines, arbitrary event messages,
+unknown fields, credentials and object payloads are rejected. Display text is
+generated locally from a fixed event-code catalog and marked
+`{value,trust:"untrusted"}`. Names and namespaces are marked the same way.
+Every result retains the current source/session/resource identity, the
+`kubeorch.agent.events-page.v1` or `kubeorch.agent.logs-page.v1` schema,
+`receivedAt`, and `stale:false`. Stale, malformed, foreign or unavailable
+evidence produces an error. The CLI never infers a healthy or empty result.
 
 Results use `{schemaVersion:"kubeorch.mcp.v1",data:...,dataTrust:...}`. Metadata
 projections withhold saved desired state, manifests, descriptions, resource
@@ -99,7 +108,10 @@ cancellation. No HTTP MCP listener or provider inference is started.
 
 Input frames cap at 32 KiB, tool HTTP responses at 256 KiB and each request at
 15 seconds. Context caps at 128 KiB, 200 components, 50 sources and 500 observed
-rows. Core authorization errors stay errors; provider bodies, URLs and token
+rows. Agent page responses cap at 64 KiB; source observation stamps must be
+within two minutes and at most five seconds in the future. Duplicate JSON
+keys, null arguments and unknown Agent response fields are rejected.
+Core authorization errors stay errors; provider bodies, URLs and token
 strings never enter tool error messages. stdout contains MCP messages only.
 
 Verification:

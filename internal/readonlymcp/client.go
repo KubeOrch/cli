@@ -91,6 +91,10 @@ func (e safeHTTPError) Error() string {
 	}
 }
 func (c *Client) get(ctx context.Context, path string, query url.Values) (map[string]any, error) {
+	return c.getWithLimit(ctx, path, query, MaxResponseBytes)
+}
+
+func (c *Client) getWithLimit(ctx context.Context, path string, query url.Values, responseLimit int) (map[string]any, error) {
 	token, err := c.credential()
 	if err != nil {
 		return nil, err
@@ -118,8 +122,8 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (map[st
 	if response.StatusCode != http.StatusOK {
 		return nil, safeHTTPError{status: response.StatusCode}
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
-	if err != nil || len(raw) > MaxResponseBytes {
+	raw, err := io.ReadAll(io.LimitReader(response.Body, int64(responseLimit)+1))
+	if err != nil || len(raw) > responseLimit || !validJSONStructure(raw, true) {
 		return nil, errResponse
 	}
 	var result map[string]any

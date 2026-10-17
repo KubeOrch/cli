@@ -185,15 +185,6 @@ func TestMalformedCoreContextTransportDoesNotInventTrustedEvidence(t *testing.T)
 	}
 }
 
-func TestAgentPagesRejectMalformedOrOversizedUntrustedText(t *testing.T) {
-	event := map[string]any{keyID: fixtureApplicationID, keyWorkspaceID: fixtureWorkspaceID, keyEnvironmentID: fixtureLiteral323456789abcdef123456789, keyNamespace: fixtureValueApps, keyRegistrationID: fixtureLiteral423456789abcdef123456789, keySessionID: fixtureApplicationID, keySource: fixtureLiteral423456789abcdef123456789, keySequence: 1, keyKind: "STATUS", keyOccurredAt: fixtureGeneratedAt, keyReason: string(make([]byte, 257))}
-	_, err := project(keyAgentEvents, map[string]any{keyItems: []any{event}, keyPageInfo: map[string]any{keyHasMore: false}})
-	require.Error(t, err)
-	log := map[string]any{keyID: fixtureApplicationID, keyWorkspaceID: fixtureWorkspaceID, keyEnvironmentID: fixtureLiteral323456789abcdef123456789, keyNamespace: fixtureValueApps, keyRegistrationID: fixtureLiteral423456789abcdef123456789, keySessionID: fixtureApplicationID, keySource: fixtureLiteral423456789abcdef123456789, keySequence: 1, keyStream: "stdout", "line": string(make([]byte, 16*1024+1)), keyOccurredAt: fixtureGeneratedAt}
-	_, err = project(keyAgentLogs, map[string]any{keyItems: []any{log}, keyPageInfo: map[string]any{keyHasMore: false}})
-	require.Error(t, err)
-}
-
 func fixtureContextData() map[string]any {
 	return map[string]any{keySchemaVersion: keyKubeorchcontextv1, keyWorkspaceID: fixtureWorkspaceID, keyEnvironmentID: fixtureLiteral323456789abcdef123456789, keyApplicationID: fixtureApplicationID, keyApplicationName: map[string]any{keyValue: keyFixture, keyTrust: keyUntrusted}, keyRevision: "application:223456789abcdef123456789:0", keyGeneratedAt: fixtureGeneratedAt, keyAvailability: keyAvailable, keyReasons: []any{}, keyBoundaries: []any{}, keyComponents: []any{}, keySources: []any{map[string]any{keyRef: keySource1, keyClusterID: fixtureLiteral423456789abcdef123456789, keyNamespace: map[string]any{keyValue: fixtureValueApps, keyTrust: keyUntrusted}, keyStatus: "connected", keyStale: false}}, keyObservations: []any{map[string]any{keyRef: keyObservation1, keySourceRef: keySource1, keyResource: "v1/pods", keyName: map[string]any{keyValue: keyFixture, keyTrust: keyUntrusted}, keyNamespace: map[string]any{keyValue: fixtureValueApps, keyTrust: keyUntrusted}, keyObservedAt: fixtureGeneratedAt, keyStale: false, keyFacts: map[string]any{keyReplicas: float64(1)}}}, keyEvidence: []any{map[string]any{keyRef: keySource1, keyType: keyObservationsource, keyOrigin: keyAgentprojection}, map[string]any{keyRef: keyObservation1, keyType: keyObservedresource, keyOrigin: keyAgentprojection}}}
 }
