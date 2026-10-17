@@ -38,9 +38,16 @@ func (r Report) valid(p Plan) bool {
 			return false
 		}
 	}
+	seen := map[string]bool{}
 	for _, alert := range r.Alerts {
-		if !validAlert(alert) || !alert.OccurredAt.Equal(r.GeneratedAt) {
+		if !validAlert(alert) || !alert.OccurredAt.Equal(r.GeneratedAt) || seen[alert.Component] {
 			return false
+		}
+		seen[alert.Component] = true
+		for _, check := range r.Checks {
+			if check.Component == alert.Component && (check.Status == "unknown" || check.Code != alert.Code || (alert.State == "resolved") != (check.Status == "available")) {
+				return false
+			}
 		}
 	}
 	return true

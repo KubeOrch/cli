@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"github.com/kubeorch/cli/internal/recovery"
 	"github.com/stretchr/testify/require"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -191,6 +192,53 @@ func TestCancellationAndInterruptedSlotCannotResolveOldFailures(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, report.Alerts, "one success after unknown cannot resolve a two-success threshold")
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type cancelOnBodyRead struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b cancelOnBodyRead) Read(p []byte) (int, error) {
+	b.cancel()
+	return b.ReadCloser.Read(p)
+}
+
+func TestSlowBodyCancellationIsUnknownAndTimeoutMeasuresWholeProbe(t *testing.T) {
+	p, _, _, _, _ := testPlan(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	p.CoreOrigin = server.URL
+	client, err := newHTTPClient(p)
+	require.NoError(t, err)
+	result := probe(t.Context(), client, p, "core_readiness")
+	require.Equal(t, "unavailable", result.Status)
+	require.Equal(t, "TIMEOUT", result.Code)
+	require.Equal(t, "lt1s", result.LatencyBucket, "the 250ms body timeout must count toward latency")
+
+	client, err = newHTTPClient(p)
+	require.NoError(t, err)
+	base := client.Transport
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		response, err := base.RoundTrip(r)
+		if err == nil {
+			response.Body = cancelOnBodyRead{ReadCloser: response.Body, cancel: cancel}
+		}
+		return response, err
+	})
+	result = probe(ctx, client, p, "core_readiness")
+	require.Equal(t, Check{Component: "core_readiness", Status: "unknown", Code: "INTERRUPTED", LatencyBucket: "not_measured"}, result)
+}
+
 func TestStateCorruptionPlanChangeAndHardlinksFailWithoutHTTP(t *testing.T) {
 	p, path, dir, _, calls := testPlan(t)
 	now := time.Now().Add(-time.Minute)
@@ -205,6 +253,22 @@ func TestStateCorruptionPlanChangeAndHardlinksFailWithoutHTTP(t *testing.T) {
 	_, err = run(t.Context(), path, dir, "", clock)
 	require.Error(t, err)
 	require.Equal(t, count, calls.Load())
+	for _, alerts := range [][]Alert{
+		{{Component: "core_liveness", State: "firing", Code: "HTTP_REJECTED"}},
+		{{Component: "core_liveness", State: "resolved", Code: "OK"}, {Component: "core_liveness", State: "resolved", Code: "OK"}},
+	} {
+		var corrupt state
+		require.NoError(t, json.Unmarshal(original, &corrupt))
+		for i := range alerts {
+			alerts[i].OccurredAt = corrupt.LastReport.GeneratedAt
+		}
+		corrupt.LastReport.Alerts = alerts
+		raw, _ := json.Marshal(corrupt)
+		protected(t, file, raw)
+		_, err = run(t.Context(), path, dir, "", clock)
+		require.Error(t, err, "contradictory or duplicate stored alerts must reject")
+		require.Equal(t, count, calls.Load())
+	}
 	protected(t, file, original)
 	p.FailureThreshold++
 	raw, _ := json.Marshal(p)

@@ -70,8 +70,18 @@ func transportCode(err error) string {
 	}
 	return "UNREACHABLE"
 }
-func probe(ctx context.Context, client *http.Client, p Plan, component string) Check {
-	result := Check{Component: component, Status: "unavailable", Code: "UNREACHABLE", LatencyBucket: "not_measured"}
+func probe(ctx context.Context, client *http.Client, p Plan, component string) (result Check) {
+	result = Check{Component: component, Status: "unavailable", Code: "UNREACHABLE", LatencyBucket: "not_measured"}
+	start := time.Now()
+	defer func() {
+		if ctx.Err() != nil {
+			result.Status = "unknown"
+			result.Code = "INTERRUPTED"
+			result.LatencyBucket = "not_measured"
+		} else {
+			result.LatencyBucket = latency(time.Since(start))
+		}
+	}()
 	target := p.CoreOrigin + "/v1"
 	if component == "core_readiness" {
 		target = p.CoreOrigin + "/v1/ready"
@@ -79,7 +89,6 @@ func probe(ctx context.Context, client *http.Client, p Plan, component string) C
 	if component == "ui_runtime" {
 		target = p.UIOrigin + "/runtime-config.js"
 	}
-	start := time.Now()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return result
@@ -87,14 +96,8 @@ func probe(ctx context.Context, client *http.Client, p Plan, component string) C
 	request.Header.Set("Accept", "application/json, application/javascript")
 	request.Header.Set("Cache-Control", "no-store")
 	response, err := client.Do(request)
-	result.LatencyBucket = latency(time.Since(start))
 	if err != nil {
 		result.Code = transportCode(err)
-		if ctx.Err() != nil {
-			result.Status = "unknown"
-			result.Code = "INTERRUPTED"
-			result.LatencyBucket = "not_measured"
-		}
 		return result
 	}
 	defer response.Body.Close()
