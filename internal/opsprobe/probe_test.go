@@ -30,8 +30,11 @@ func testPlan(t *testing.T) (Plan, string, string, *atomic.Bool, *atomic.Int64) 
 		require.Equal(t, "", r.Header.Get("Authorization"))
 		require.Equal(t, "GET", r.Method)
 		switch r.URL.Path {
-		case "/v1/":
+		case "/v1":
 			_, _ = w.Write([]byte(`{"status":"success","message":"Hello KubeOrchestra!"}`))
+		case "/v1/":
+			// Match Gin's real route boundary: the probe must use /v1 directly.
+			http.Redirect(w, r, "/v1", http.StatusMovedPermanently)
 		case "/v1/ready":
 			if failed.Load() {
 				w.WriteHeader(503)

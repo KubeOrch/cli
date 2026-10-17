@@ -56,7 +56,7 @@ orchcli ops probe --plan /private/probe.json --state /private/new-probe-state \
   --metrics-file /private/new-probe-state/metrics.prom
 ```
 
-The exact checks are GET `CORE/v1/`, GET `CORE/v1/ready` and GET
+The exact checks are GET `CORE/v1`, GET `CORE/v1/ready` and GET
 `UI/runtime-config.js`, each with a250..5000ms deadline and4KiB body cap. Core
 liveness must return its closed success JSON; readiness must return
 `{"status":"ready"}`. The UI script must be exactly the supported runtime-config

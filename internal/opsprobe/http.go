@@ -72,7 +72,7 @@ func transportCode(err error) string {
 }
 func probe(ctx context.Context, client *http.Client, p Plan, component string) Check {
 	result := Check{Component: component, Status: "unavailable", Code: "UNREACHABLE", LatencyBucket: "not_measured"}
-	target := p.CoreOrigin + "/v1/"
+	target := p.CoreOrigin + "/v1"
 	if component == "core_readiness" {
 		target = p.CoreOrigin + "/v1/ready"
 	}
