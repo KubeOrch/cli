@@ -16,114 +16,118 @@ jobs:
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
-            const comment = context.payload.comment.body.trim().toLowerCase();
+            // Commands must start a line, e.g. "/assign". Mentions of a command
+            // inside normal text are ignored.
+            //
+            // Anyone:              /assign (self only), /unassign (self only), /help, /cc
+            // Maintainers only:    /assign @user, /close, /reopen, /label <name>, /needs-triage
+            //
+            // Maintainers = OWNER, MEMBER, or COLLABORATOR on this repository.
+            const rawBody = context.payload.comment.body || "";
+            const lines = rawBody.split(/\r?\n/).map(l => l.trim().toLowerCase());
             const commenter = context.payload.comment.user.login;
+            const association = context.payload.comment.author_association;
+            const isMaintainer = ["OWNER", "MEMBER", "COLLABORATOR"].includes(association);
             const issueNumber = context.issue.number;
             const repoOwner = context.repo.owner;
             const repoName = context.repo.repo;
 
-            async function handleLabel(labelName, color, description) {
-              try {
-                await github.rest.issues.addLabels({
-                  owner: repoOwner,
-                  repo: repoName,
-                  issue_number: issueNumber,
-                  labels: [labelName]
-                });
-              } catch (error) {
-                if (error.status === 404) {
-                  await github.rest.issues.createLabel({
-                    owner: repoOwner,
-                    repo: repoName,
-                    name: labelName,
-                    color: color || "0e8a16",
-                    description: description || ""
-                  });
-                  await github.rest.issues.addLabels({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    labels: [labelName]
-                  });
-                } else {
-                  throw error;
+            function getCommand(cmd) {
+              for (const line of lines) {
+                if (line === cmd || line.startsWith(cmd + " ")) {
+                  return { arg: line.substring(cmd.length).trim() || null };
                 }
               }
+              return null;
             }
 
-            function parseCommand(comment, cmd) {
-              if (!comment?.includes(cmd)) return null;
-              const cmdIndex = comment.indexOf(cmd);
-              return comment.substring(cmdIndex + cmd.length).trim() || null;
+            async function reply(body) {
+              await github.rest.issues.createComment({
+                owner: repoOwner,
+                repo: repoName,
+                issue_number: issueNumber,
+                body
+              });
             }
 
-            async function checkExistingAssignment(username) {
-              // Get all open issues in the repo
+            async function denied(cmd) {
+              await reply(`ℹ️ @${commenter} \`${cmd}\` can only be used by maintainers. If you think this issue needs it, say so in a comment and a maintainer will take a look.`);
+            }
+
+            async function addExistingLabel(labelName) {
+              // Labels are managed centrally in KubeOrch/.github (labels.yml).
+              // The bot never creates labels; unknown labels are reported back.
+              try {
+                await github.rest.issues.getLabel({ owner: repoOwner, repo: repoName, name: labelName });
+              } catch (error) {
+                if (error.status === 404) {
+                  await reply(`❌ Label \`${labelName}\` does not exist. Labels are defined in KubeOrch/.github/.github/labels.yml.`);
+                  return;
+                }
+                throw error;
+              }
+              await github.rest.issues.addLabels({
+                owner: repoOwner,
+                repo: repoName,
+                issue_number: issueNumber,
+                labels: [labelName]
+              });
+            }
+
+            async function openAssignments(username) {
               const issues = await github.rest.issues.listForRepo({
                 owner: repoOwner,
                 repo: repoName,
-                state: 'open',
+                state: "open",
                 assignee: username,
                 per_page: 100
               });
-              
-              // Filter out pull requests and current issue
-              const openIssuesAssigned = issues.data.filter(issue => 
-                !issue.pull_request && issue.number !== issueNumber
-              );
-              
-              return openIssuesAssigned;
+              return issues.data.filter(issue => !issue.pull_request && issue.number !== issueNumber);
             }
 
             try {
-              if (comment?.includes("/assign")) {
-                try {
-                  let assignee = commenter; 
-                  
-                  const assigneeParam = parseCommand(comment, "/assign");
-                  if (assigneeParam && assigneeParam.startsWith("@")) {
-                    assignee = assigneeParam.substring(1).trim();
+              const assign = getCommand("/assign");
+              if (assign) {
+                let assignee = commenter;
+                if (assign.arg && assign.arg.startsWith("@")) {
+                  const target = assign.arg.substring(1).split(/\s+/)[0];
+                  if (target.toLowerCase() !== commenter.toLowerCase()) {
+                    if (!isMaintainer) {
+                      await denied("/assign @user");
+                      return;
+                    }
+                    assignee = target;
                   }
-                  
-                  // Check if user already has an open issue assigned
-                  const existingAssignments = await checkExistingAssignment(assignee);
-                  
-                  if (existingAssignments.length > 0) {
-                    const existingIssue = existingAssignments[0];
-                    await github.rest.issues.createComment({
-                      owner: repoOwner,
-                      repo: repoName,
-                      issue_number: issueNumber,
-                      body: `❌ Cannot assign to @${assignee} - they already have an open issue assigned: #${existingIssue.number} ("${existingIssue.title}").\n\nPlease complete or unassign from the existing issue first.`
-                    });
-                    return;
-                  }
-                  
-                  await github.rest.issues.addAssignees({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    assignees: [assignee]
-                  });
-                  
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `✅ Issue assigned to @${assignee}`
-                  });
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to assign: ${error.message} !`
-                  });
                 }
+
+                const existing = await openAssignments(assignee);
+                if (existing.length > 0 && !isMaintainer) {
+                  await reply(`❌ @${assignee} already has an open issue assigned: #${existing[0].number} ("${existing[0].title}").\n\nPlease finish it or comment \`/unassign\` there first. One issue at a time keeps things fair for everyone.`);
+                  return;
+                }
+
+                await github.rest.issues.addAssignees({
+                  owner: repoOwner,
+                  repo: repoName,
+                  issue_number: issueNumber,
+                  assignees: [assignee]
+                });
+                await reply(`✅ Issue assigned to @${assignee}. If you can't continue, comment \`/unassign\` so someone else can pick it up.`);
               }
 
-              if (comment?.includes("/close")) {
-                try {
+              if (getCommand("/unassign")) {
+                await github.rest.issues.removeAssignees({
+                  owner: repoOwner,
+                  repo: repoName,
+                  issue_number: issueNumber,
+                  assignees: [commenter]
+                });
+                await reply(`✅ @${commenter} unassigned.`);
+              }
+
+              if (getCommand("/close")) {
+                if (!isMaintainer) { await denied("/close"); }
+                else {
                   await github.rest.issues.update({
                     owner: repoOwner,
                     repo: repoName,
@@ -131,110 +135,50 @@ jobs:
                     state: "closed",
                     state_reason: "completed"
                   });
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to close issue: ${error.message} !`
-                  });
                 }
               }
 
-              if (comment?.includes("/reopen")) {
-                try {
+              if (getCommand("/reopen")) {
+                if (!isMaintainer) { await denied("/reopen"); }
+                else {
                   await github.rest.issues.update({
                     owner: repoOwner,
                     repo: repoName,
                     issue_number: issueNumber,
                     state: "open"
                   });
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to reopen issue: ${error.message} !`
-                  });
                 }
               }
 
-              if (comment?.includes("/label")) {
-                try {
-                  const labelName = parseCommand(comment, "/label");
-                  if (labelName) {
-                    await handleLabel(labelName, "0e8a16");
-                  }
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to add label: ${error.message} !`
-                  });
-                }
+              const label = getCommand("/label");
+              if (label) {
+                if (!isMaintainer) { await denied("/label"); }
+                else if (label.arg) { await addExistingLabel(label.arg); }
               }
 
-              if (comment?.includes("/help")) {
-                try {
-                  await handleLabel("help wanted", "008672", "Extra attention is needed");
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to add help label: ${error.message} !`
-                  });
-                }
+              if (getCommand("/help")) {
+                await addExistingLabel("help wanted");
               }
 
-              if (comment?.includes("/needs-triage")) {
-                try {
-                  await handleLabel("needs-triage", "d73a4a", "This issue needs triage");
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to add triage label: ${error.message} !`
-                  });
-                }
-              }
-              
-              if (comment?.includes("/cc")) {
-                try {
-                  const mentionedUsers = comment.split("/cc")[1]
-                    ?.trim()
-                    .split(/[\s,]+/)
-                    .filter(user => user.startsWith('@'))
-                    .map(user => user.substring(1).trim());
-                  
-                  if (!mentionedUsers || mentionedUsers.length === 0) {
-                    throw new Error("No valid users mentioned to CC");
-                  }
-                  
-                  const mentionText = mentionedUsers.map(user => `@${user}`).join(', ');
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `👋 ${mentionText} - you've been mentioned in this issue by @${commenter}`
-                  });
-                } catch (error) {
-                  await github.rest.issues.createComment({
-                    owner: repoOwner,
-                    repo: repoName,
-                    issue_number: issueNumber,
-                    body: `❌ Failed to mention users: ${error.message} !`
-                  });
-                }
+              if (getCommand("/needs-triage")) {
+                if (!isMaintainer) { await denied("/needs-triage"); }
+                else { await addExistingLabel("needs-triage"); }
               }
 
+              const cc = getCommand("/cc");
+              if (cc) {
+                const users = (cc.arg || "")
+                  .split(/[\s,]+/)
+                  .filter(u => u.startsWith("@"))
+                  .map(u => u.substring(1).trim())
+                  .filter(Boolean)
+                  .slice(0, 5);
+                if (users.length === 0) {
+                  await reply("❌ No valid users mentioned to CC.");
+                } else {
+                  await reply(`👋 ${users.map(u => `@${u}`).join(", ")} - you've been mentioned in this issue by @${commenter}`);
+                }
+              }
             } catch (error) {
-              await github.rest.issues.createComment({
-                owner: repoOwner,
-                repo: repoName,
-                issue_number: issueNumber,
-                body: `❌ ${error.message} !`
-              });
+              await reply(`❌ ${error.message}`);
             }
