@@ -78,6 +78,7 @@ curl -sfL https://kubeorch.dev/install.sh | sh -s -- --uninstall
 | `orchcli init` | Initialize environment |
 | `orchcli start` | Start services |
 | `orchcli stop` | Stop services |
+| `orchcli clean` | Remove project containers, networks and volumes |
 | `orchcli restart [service]` | Restart services |
 | `orchcli logs` | View service logs |
 | `orchcli status` | Check service status |
@@ -90,6 +91,7 @@ curl -sfL https://kubeorch.dev/install.sh | sh -s -- --uninstall
 
 - `orchcli start -d` - Run services in background
 - `orchcli stop -v` - Remove volumes when stopping  
+- `orchcli clean --force` - Skip the confirmation prompt and remove all project containers, networks and volumes  
 - `orchcli logs -f` - Follow log output
 - `orchcli logs --tail 50` - Show last 50 lines
 - `orchcli init --fork-ui` - Clone UI repository
