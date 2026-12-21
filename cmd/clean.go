@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var cleanForce bool
@@ -34,16 +35,16 @@ func init() {
 	rootCmd.AddCommand(cleanCmd)
 }
 
-// stdinIsTerminal reports whether standard input is attached to an interactive
-// terminal. It is a variable so tests can simulate both terminal and
-// non-terminal runs.
-var stdinIsTerminal = func() bool {
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+// defaultStdinIsTerminal reports whether standard input is attached to an
+// interactive terminal. Unlike a character-device check, it rejects devices
+// such as /dev/null that are not terminals.
+func defaultStdinIsTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
+
+// stdinIsTerminal is a variable so tests can simulate both terminal and
+// non-terminal runs.
+var stdinIsTerminal = defaultStdinIsTerminal
 
 func runClean(cmd *cobra.Command, _ []string) error {
 	projectConfig, err := getCurrentProjectConfig()

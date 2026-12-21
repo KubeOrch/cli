@@ -200,6 +200,30 @@ func (s *CleanCommandTestSuite) TestCleanNonInteractiveWithoutForce() {
 	assert.FileExists(s.T(), filepath.Join(s.tempDir, ".kubeorch", "project.json"))
 }
 
+func (s *CleanCommandTestSuite) TestCleanRejectsDevNullStdinWithoutForce() {
+	s.setupProductionProject()
+	s.setupMockDocker(0)
+
+	// Use the real terminal check. /dev/null is a character device but not an
+	// interactive terminal, so clean must refuse without --force.
+	cmd.ResetStdinIsTerminalForTest()
+	devNull, err := os.Open(os.DevNull)
+	require.NoError(s.T(), err)
+	origStdin := os.Stdin
+	os.Stdin = devNull
+	s.T().Cleanup(func() {
+		os.Stdin = origStdin
+		_ = devNull.Close()
+	})
+
+	output, err := cmd.ExecuteCommandC(cmd.GetRootCommand(), "clean")
+
+	require.Error(s.T(), err)
+	assert.Contains(s.T(), err.Error(), "--force")
+	assert.NotContains(s.T(), output, "aborted: nothing was removed")
+	assert.Empty(s.T(), s.downCalls())
+}
+
 func (s *CleanCommandTestSuite) TestCleanWithoutInit() {
 	s.setupMockDocker(0)
 

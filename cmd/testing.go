@@ -89,3 +89,9 @@ func SetStdinIsTerminalForTest(isTerminal func() bool) func() {
 		stdinIsTerminal = previous
 	}
 }
+
+// ResetStdinIsTerminalForTest restores the default terminal check instead of
+// an override installed by SetStdinIsTerminalForTest.
+func ResetStdinIsTerminalForTest() {
+	stdinIsTerminal = defaultStdinIsTerminal
+}
