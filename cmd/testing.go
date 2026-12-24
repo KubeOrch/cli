@@ -44,9 +44,11 @@ func GetRootCommand() *cobra.Command {
 // ResetCommands resets command flags for testing
 func ResetCommands() {
 	rootCmd.ResetFlags()
+	rootCmd.SetIn(nil)
 	initCmd.ResetFlags()
 	startCmd.ResetFlags()
 	stopCmd.ResetFlags()
+	cleanCmd.ResetFlags()
 	logsCmd.ResetFlags()
 	statusCmd.ResetFlags()
 	restartCmd.ResetFlags()
@@ -66,9 +68,30 @@ func ResetCommands() {
 
 	startCmd.Flags().BoolVarP(&detach, "detach", "d", false, "run services in background")
 	stopCmd.Flags().BoolVarP(&removeVolumes, "volumes", "v", false, "remove volumes when stopping")
+	cleanCmd.Flags().BoolVar(&cleanForce, "force", false, "skip the confirmation prompt")
 
 	logsCmd.Flags().BoolVarP(&follow, "follow", "f", false, "follow log output")
 	logsCmd.Flags().StringVar(&tailLines, "tail", "100", "number of lines to show from the end of logs")
 	logsCmd.Flags().BoolVarP(&timestamps, "timestamps", "t", false, "show timestamps")
 	logsCmd.Flags().StringVar(&service, "service", "", "specific service to show logs for")
+}
+
+// SetStdinIsTerminalForTest overrides the terminal check used by commands that
+// prompt on standard input. Passing nil restores non-interactive behavior. It
+// returns a function that restores the previous check.
+func SetStdinIsTerminalForTest(isTerminal func() bool) func() {
+	previous := stdinIsTerminal
+	if isTerminal == nil {
+		isTerminal = func() bool { return false }
+	}
+	stdinIsTerminal = isTerminal
+	return func() {
+		stdinIsTerminal = previous
+	}
+}
+
+// ResetStdinIsTerminalForTest restores the default terminal check instead of
+// an override installed by SetStdinIsTerminalForTest.
+func ResetStdinIsTerminalForTest() {
+	stdinIsTerminal = defaultStdinIsTerminal
 }
