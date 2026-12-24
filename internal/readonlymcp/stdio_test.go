@@ -12,12 +12,32 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
+
+// syncBuffer collects subprocess stderr. os/exec writes to it from its own
+// goroutine until Wait returns, so reads while the process runs need the lock.
+type syncBuffer struct {
+	buffer bytes.Buffer
+	mu     sync.Mutex
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
 
 // A helper subprocess runs the same SDK stdio transport as orchcli mcp without
 // invoking legacy CLI setup side effects or sharing in-memory transports.
@@ -63,7 +83,7 @@ func TestActualStdioSDKToolCatalogCallsAndCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 	command := helperCommand(t, server.URL, fixtureToken)
-	var diagnostics bytes.Buffer
+	var diagnostics syncBuffer
 	command.Stderr = &diagnostics
 	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: fixtureLiteral1}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -124,7 +144,7 @@ func TestActualLegacyInitializeHandshakeAndMalformedJSON(t *testing.T) {
 	require.NoError(t, err)
 	stdout, err := command.StdoutPipe()
 	require.NoError(t, err)
-	var diagnostics bytes.Buffer
+	var diagnostics syncBuffer
 	command.Stderr = &diagnostics
 	require.NoError(t, command.Start())
 	defer command.Process.Kill()
@@ -163,7 +183,7 @@ func TestActualStdioRejectsDuplicateProtocolKeys(t *testing.T) {
 	command := helperCommand(t, "http://127.0.0.1:1", fixtureToken)
 	stdin, err := command.StdinPipe()
 	require.NoError(t, err)
-	var diagnostics bytes.Buffer
+	var diagnostics syncBuffer
 	command.Stderr = &diagnostics
 	require.NoError(t, command.Start())
 	defer command.Process.Kill()
@@ -195,7 +215,7 @@ func TestActualStdioAgentPagesAndCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 	command := helperCommand(t, server.URL, fixtureToken)
-	var diagnostics bytes.Buffer
+	var diagnostics syncBuffer
 	command.Stderr = &diagnostics
 	client := mcp.NewClient(&mcp.Implementation{Name: "agent-stdio-test", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -269,7 +289,7 @@ func TestActualCLIStdioAgentEvidenceFixture(t *testing.T) {
 	require.NoError(t, os.WriteFile(tokenFile, []byte(fixture.Token), 0600))
 	command := exec.CommandContext(t.Context(), binary, "mcp")
 	command.Env = append(os.Environ(), "KUBEORCH_CORE_URL="+fixture.CoreURL, "KUBEORCH_API_TOKEN=", "KUBEORCH_API_TOKEN_FILE="+tokenFile)
-	var diagnostics bytes.Buffer
+	var diagnostics syncBuffer
 	command.Stderr = &diagnostics
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -377,7 +397,7 @@ func TestActualCLIStdioCoreFixture(t *testing.T) {
 	require.NoError(t, err, string(output))
 	command := exec.CommandContext(t.Context(), binary, "mcp")
 	command.Env = append(os.Environ(), "KUBEORCH_CORE_URL="+os.Getenv("MCP_TEST_CORE_URL"), "KUBEORCH_API_TOKEN=", "KUBEORCH_API_TOKEN_FILE="+tokenFile)
-	var diagnostics bytes.Buffer
+	var diagnostics syncBuffer
 	command.Stderr = &diagnostics
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
