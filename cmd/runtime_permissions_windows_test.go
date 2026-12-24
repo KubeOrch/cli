@@ -5,8 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -20,6 +20,10 @@ func TestWindowsCoreEnvironmentACLIsProtected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{projectMarkerDir, filepath.Join(projectMarkerDir, containerCoreEnvironmentFilename)} {
 		descriptor, readErr := windows.GetNamedSecurityInfo(filepath.Join(project, name), windows.SE_FILE_OBJECT,
 			windows.DACL_SECURITY_INFORMATION)
@@ -30,9 +34,25 @@ func TestWindowsCoreEnvironmentACLIsProtected(t *testing.T) {
 		if controlErr != nil || control&windows.SE_DACL_PROTECTED == 0 {
 			t.Fatal("runtime credentials inherited a broad DACL")
 		}
-		acl := descriptor.String()
-		if strings.Count(acl, "(A;") != 2 || !strings.Contains(acl, user.User.Sid.String()) || !strings.Contains(acl, ";;;SY)") {
-			t.Fatalf("expected only current-user and SYSTEM ACL entries, got %s", acl)
+		dacl, _, daclErr := descriptor.DACL()
+		if daclErr != nil {
+			t.Fatal(daclErr)
+		}
+		// Compare SIDs, not SDDL text: SDDL abbreviates well-known accounts,
+		// such as LA for the built-in Administrator.
+		allowed := map[string]bool{}
+		for i := uint32(0); i < uint32(dacl.AceCount); i++ {
+			var ace *windows.ACCESS_ALLOWED_ACE
+			if aceErr := windows.GetAce(dacl, i, &ace); aceErr != nil {
+				t.Fatal(aceErr)
+			}
+			if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+				t.Fatalf("unexpected ACL entry type in %s", descriptor)
+			}
+			allowed[(*windows.SID)(unsafe.Pointer(&ace.SidStart)).String()] = true
+		}
+		if dacl.AceCount != 2 || !allowed[user.User.Sid.String()] || !allowed[system.String()] {
+			t.Fatalf("expected only current-user and SYSTEM ACL entries, got %s", descriptor)
 		}
 	}
 }

@@ -23,8 +23,8 @@ import (
 // syncBuffer collects subprocess stderr. os/exec writes to it from its own
 // goroutine until Wait returns, so reads while the process runs need the lock.
 type syncBuffer struct {
-	mu     sync.Mutex
 	buffer bytes.Buffer
+	mu     sync.Mutex
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
