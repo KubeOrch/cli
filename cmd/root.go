@@ -1,11 +1,27 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/spf13/cobra"
 )
+
+type runtimeError struct {
+	err error
+}
+
+func (e *runtimeError) Error() string {
+	return e.err.Error()
+}
+
+func (e *runtimeError) Unwrap() error {
+	return e.err
+}
+
+var wrappedRunEs = map[*cobra.Command]bool{}
 
 var (
 	version   = "dev"
@@ -26,14 +42,57 @@ It helps developers:
 	Version: fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, buildDate),
 }
 
-func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+func wrapRunEs(command *cobra.Command) {
+	for _, child := range command.Commands() {
+		wrapRunEs(child)
 	}
+	if wrappedRunEs[command] || command.RunE == nil {
+		return
+	}
+	runE := command.RunE
+	command.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := runE(cmd, args); err != nil {
+			return &runtimeError{err: err}
+		}
+		return nil
+	}
+	wrappedRunEs[command] = true
+}
+
+func execute(args []string, stdout, stderr io.Writer) int {
+	rootCmd.SetArgs(args)
+	rootCmd.SetOut(stdout)
+	rootCmd.SetErr(stderr)
+	wrapRunEs(rootCmd)
+
+	executed, err := rootCmd.ExecuteC()
+	if err == nil {
+		return 0
+	}
+
+	fmt.Fprintln(stderr, err)
+
+	var runErr *runtimeError
+	if errors.As(err, &runErr) {
+		return 1
+	}
+	if executed == nil || executed == rootCmd {
+		fmt.Fprintf(stderr, "Run '%s --help' for usage.\n", rootCmd.CommandPath())
+		return 1
+	}
+	if !executed.SilenceUsage {
+		fmt.Fprint(stderr, executed.UsageString())
+	}
+	return 1
+}
+
+func Execute() {
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func init() {
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
 	rootCmd.SetVersionTemplate(`OrchCLI {{.Version}}
 {{printf "License: Apache-2.0"}}
 {{printf "Repository: https://github.com/KubeOrch/cli"}}
