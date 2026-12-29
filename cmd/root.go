@@ -21,6 +21,22 @@ func (e *runtimeError) Unwrap() error {
 	return e.err
 }
 
+type usageError struct {
+	err error
+}
+
+func (e *usageError) Error() string {
+	return e.err.Error()
+}
+
+func (e *usageError) Unwrap() error {
+	return e.err
+}
+
+func usageErrorf(format string, args ...any) error {
+	return &usageError{err: fmt.Errorf(format, args...)}
+}
+
 var wrappedRunEs = map[*cobra.Command]bool{}
 
 var (
@@ -51,10 +67,15 @@ func wrapRunEs(command *cobra.Command) {
 	}
 	runE := command.RunE
 	command.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := runE(cmd, args); err != nil {
-			return &runtimeError{err: err}
+		err := runE(cmd, args)
+		if err == nil {
+			return nil
 		}
-		return nil
+		var invalidInput *usageError
+		if errors.As(err, &invalidInput) {
+			return err
+		}
+		return &runtimeError{err: err}
 	}
 	wrappedRunEs[command] = true
 }

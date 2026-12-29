@@ -54,7 +54,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 
 	containerName, valid := validServices[service]
 	if !valid {
-		return fmt.Errorf("invalid service: %s. Valid services: mongodb, core, ui", service)
+		return usageErrorf("invalid service: %s. Valid services: mongodb, core, ui", service)
 	}
 
 	// Find the actual running container — name may have a -dev or -hybrid suffix
