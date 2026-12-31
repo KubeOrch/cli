@@ -111,21 +111,25 @@ source <(orchcli completion bash)
 
 # Load for every new session
 # Linux
-orchcli completion bash > /etc/bash_completion.d/orchcli
+orchcli completion bash | sudo tee /etc/bash_completion.d/orchcli > /dev/null
 # macOS
-orchcli completion bash > $(brew --prefix)/etc/bash_completion.d/orchcli
+mkdir -p "$(brew --prefix)/etc/bash_completion.d"
+orchcli completion bash > "$(brew --prefix)/etc/bash_completion.d/orchcli"
 ```
 
 #### Zsh
 
 ```zsh
+mkdir -p ~/.zsh/completions
+echo 'fpath=(~/.zsh/completions $fpath)' >> ~/.zshrc
 echo "autoload -U compinit; compinit" >> ~/.zshrc
-orchcli completion zsh > "${fpath[1]}/_orchcli"
+orchcli completion zsh > ~/.zsh/completions/_orchcli
 ```
 
 #### Fish
 
 ```fish
+mkdir -p ~/.config/fish/completions
 orchcli completion fish > ~/.config/fish/completions/orchcli.fish
 ```
 
