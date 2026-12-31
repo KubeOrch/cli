@@ -28,8 +28,9 @@ Examples:
 
   # Check Node version in UI container
   orchcli exec ui node --version`,
-	Args: cobra.MinimumNArgs(1),
-	RunE: runExec,
+	Args:              cobra.MinimumNArgs(1),
+	RunE:              runExec,
+	ValidArgsFunction: completeFirstArgServiceName,
 }
 
 func init() {

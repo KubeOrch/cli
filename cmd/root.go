@@ -118,6 +118,4 @@ func init() {
 {{printf "License: Apache-2.0"}}
 {{printf "Repository: https://github.com/KubeOrch/cli"}}
 `)
-
-	rootCmd.CompletionOptions.DisableDefaultCmd = true
 }
