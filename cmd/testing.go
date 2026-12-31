@@ -51,6 +51,7 @@ func ResetCommands() {
 	cleanCmd.ResetFlags()
 	logsCmd.ResetFlags()
 	statusCmd.ResetFlags()
+	addStatusFlags()
 	restartCmd.ResetFlags()
 	debugCmd.ResetFlags()
 	execCmd.ResetFlags()

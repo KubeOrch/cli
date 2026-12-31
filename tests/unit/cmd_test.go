@@ -190,8 +190,10 @@ services:
 		[]byte(composeContent), 0644,
 	)
 
+	binDir := filepath.Join(s.tempDir, "bin")
+	os.MkdirAll(binDir, 0755)
 	if runtime.GOOS == "windows" {
-		helpers.CreateMockCommand(s.T(), s.tempDir, "docker",
+		helpers.CreateMockCommand(s.T(), binDir, "docker",
 			`echo NAME                  STATUS    PORTS`)
 	} else {
 		mockScript := `#!/bin/sh
@@ -203,17 +205,22 @@ elif [ "$2" = "-f" ]; then
 fi
 `
 		os.WriteFile(
-			filepath.Join(s.tempDir, "docker"),
+			filepath.Join(binDir, "docker"),
 			[]byte(mockScript), 0755,
 		)
 	}
 
-	helpers.MockPATH(s.tempDir)
+	helpers.MockPATH(binDir)
 
 	rootCmd := cmd.GetRootCommand()
 	output, err := cmd.ExecuteCommandC(rootCmd, "status")
 
-	assert.NoError(s.T(), err)
+	assert.Error(s.T(), err)
+	exitErr, ok := err.(interface{ ExitCode() int })
+	assert.True(s.T(), ok)
+	if ok {
+		assert.Equal(s.T(), 1, exitErr.ExitCode())
+	}
 	assert.Contains(s.T(), output, "checking kubeorchestra services")
 }
 

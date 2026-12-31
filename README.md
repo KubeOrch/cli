@@ -98,6 +98,27 @@ curl -sfL https://kubeorch.dev/install.sh | sh -s -- --uninstall
 - `orchcli init --fork-core` - Clone Core repository
 - `orchcli init --ui-path ./ui --core-path ./core` - Use existing repositories
 
+### Service status
+
+`orchcli status` keeps human-readable output by default. Use `--output json` to get one JSON object with no banners or tips:
+
+```bash
+orchcli status --output json
+```
+
+```json
+{
+  "overall": "healthy",
+  "services": [
+    {"name": "core", "state": "healthy", "http_status": 200},
+    {"name": "ui", "state": "healthy", "http_status": 200},
+    {"name": "mongodb", "state": "healthy"}
+  ]
+}
+```
+
+Service states are `healthy`, `unhealthy`, and `not_running`. Exit codes are `0` when every service is healthy, `1` when any service is unhealthy, and `2` when none is unhealthy but one or more services are not running. Both text and JSON output use the same exit codes.
+
 ## Quick Start
 
 ### Production Mode
