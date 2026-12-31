@@ -56,13 +56,13 @@ func TestServiceArgumentCompletion(t *testing.T) {
 		toComplete string
 		want       []string
 	}{
-		{name: "logs all services", command: logsCmd, want: []string{"core", "mongodb", "ui"}},
+		{name: "logs all services", command: logsCmd, want: []string{coreHealthServiceName, "mongodb", "ui"}},
 		{name: "logs prefix", command: logsCmd, toComplete: "m", want: []string{"mongodb"}},
-		{name: "logs after service", command: logsCmd, args: []string{"core"}},
-		{name: "restart all services", command: restartCmd, want: []string{"core", "mongodb", "ui"}},
+		{name: "logs after service", command: logsCmd, args: []string{coreHealthServiceName}},
+		{name: "restart all services", command: restartCmd, want: []string{coreHealthServiceName, "mongodb", "ui"}},
 		{name: "restart prefix", command: restartCmd, toComplete: "u", want: []string{"ui"}},
 		{name: "restart after service", command: restartCmd, args: []string{"ui"}},
-		{name: "exec all services", command: execCmd, want: []string{"core", "mongodb", "ui"}},
+		{name: "exec all services", command: execCmd, want: []string{coreHealthServiceName, "mongodb", "ui"}},
 		{name: "exec after service", command: execCmd, args: []string{"mongodb"}},
 	}
 
@@ -89,7 +89,7 @@ func TestLogsServiceFlagCompletion(t *testing.T) {
 	if directive != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("expected no file completion directive, got %v", directive)
 	}
-	if want := []string{"core", "mongodb", "ui"}; !slices.Equal(got, want) {
+	if want := []string{coreHealthServiceName, "mongodb", "ui"}; !slices.Equal(got, want) {
 		t.Fatalf("expected completions %v, got %v", want, got)
 	}
 }

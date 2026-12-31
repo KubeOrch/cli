@@ -6,7 +6,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var serviceNames = []string{"core", "mongodb", "ui"}
+var serviceNames = []string{coreHealthServiceName, "mongodb", "ui"}
 
 func completeServiceNames(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	matches := make([]string, 0, len(serviceNames))
