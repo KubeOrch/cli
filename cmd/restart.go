@@ -10,10 +10,11 @@ import (
 )
 
 var restartCmd = &cobra.Command{
-	Use:   "restart [service]",
-	Short: "Restart KubeOrch services",
-	Long:  `Restart KubeOrch services. Optionally specify a service name (ui, core, mongodb)`,
-	RunE:  runRestart,
+	Use:               "restart [service]",
+	Short:             "Restart KubeOrch services",
+	Long:              `Restart KubeOrch services. Optionally specify a service name (ui, core, mongodb)`,
+	RunE:              runRestart,
+	ValidArgsFunction: completeFirstArgServiceName,
 }
 
 func init() {
