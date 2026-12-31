@@ -28,6 +28,7 @@ const (
 	statusOutputJSON          = "json"
 	statusExitUnhealthy       = 1
 	statusExitNotRunning      = 2
+	windowsConnectionRefused  = syscall.Errno(10061)
 	runtimeStatusTimeout      = 10 * time.Second
 )
 
@@ -213,7 +214,7 @@ func isServiceNotListening(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061)) {
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, windowsConnectionRefused) {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "connection refused")

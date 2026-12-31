@@ -277,7 +277,7 @@ func TestEvaluateStatusHostServiceTimeoutIsUnhealthy(t *testing.T) {
 		uiURL:     testUIURL,
 		httpStatus: func(_ context.Context, probeURL string) (int, error) {
 			if probeURL == testCoreURL {
-				return 0, &url.Error{Op: "Get", URL: probeURL, Err: context.DeadlineExceeded}
+				return 0, &url.Error{Op: http.MethodGet, URL: probeURL, Err: context.DeadlineExceeded}
 			}
 			return http.StatusOK, nil
 		},
