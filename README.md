@@ -84,6 +84,7 @@ curl -sfL https://kubeorch.dev/install.sh | sh -s -- --uninstall
 | `orchcli status` | Check service status |
 | `orchcli exec <service> [command]` | Execute command in service container |
 | `orchcli debug` | Debug service connectivity |
+| `orchcli completion [bash\|zsh\|fish\|powershell]` | Generate a shell completion script |
 | `orchcli release verify` | Verify an explicitly trusted local compatibility manifest and declared binary files |
 | `orchcli release sign` | Sign a local manifest with an explicitly supplied existing Ed25519 key |
 
@@ -118,6 +119,51 @@ orchcli status --output json
 ```
 
 Service states are `healthy`, `unhealthy`, and `not_running`. Exit codes are `0` when every service is healthy, `1` when any service is unhealthy, and `2` when none is unhealthy but one or more services are not running. Both text and JSON output use the same exit codes.
+
+### Shell Completion
+
+`orchcli` can generate tab completion scripts for bash, zsh, fish and PowerShell. Completion covers commands, flags, and the service names accepted by `logs`, `restart` and `exec` (`core`, `mongodb`, `ui`).
+
+#### Bash
+
+```bash
+# Load in the current session
+source <(orchcli completion bash)
+
+# Load for every new session
+# Linux
+orchcli completion bash | sudo tee /etc/bash_completion.d/orchcli > /dev/null
+# macOS
+mkdir -p "$(brew --prefix)/etc/bash_completion.d"
+orchcli completion bash > "$(brew --prefix)/etc/bash_completion.d/orchcli"
+```
+
+#### Zsh
+
+```zsh
+mkdir -p ~/.zsh/completions
+echo 'fpath=(~/.zsh/completions $fpath)' >> ~/.zshrc
+echo "autoload -U compinit; compinit" >> ~/.zshrc
+orchcli completion zsh > ~/.zsh/completions/_orchcli
+```
+
+#### Fish
+
+```fish
+mkdir -p ~/.config/fish/completions
+orchcli completion fish > ~/.config/fish/completions/orchcli.fish
+```
+
+#### PowerShell
+
+```powershell
+# Load in the current session
+orchcli completion powershell | Out-String | Invoke-Expression
+
+# Load for every new session: add the same line to your PowerShell profile
+```
+
+Start a new shell after installing completion.
 
 ## Quick Start
 

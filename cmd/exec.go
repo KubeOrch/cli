@@ -28,8 +28,9 @@ Examples:
 
   # Check Node version in UI container
   orchcli exec ui node --version`,
-	Args: cobra.MinimumNArgs(1),
-	RunE: runExec,
+	Args:              cobra.MinimumNArgs(1),
+	RunE:              runExec,
+	ValidArgsFunction: completeFirstArgServiceName,
 }
 
 func init() {
@@ -54,7 +55,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 
 	containerName, valid := validServices[service]
 	if !valid {
-		return fmt.Errorf("invalid service: %s. Valid services: mongodb, core, ui", service)
+		return usageErrorf("invalid service: %s. Valid services: mongodb, core, ui", service)
 	}
 
 	// Find the actual running container — name may have a -dev or -hybrid suffix

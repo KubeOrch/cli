@@ -71,13 +71,11 @@ func (*statusExitError) silentExit() {}
 var statusOutput string
 
 var statusCmd = &cobra.Command{
-	Use:           "status",
-	Short:         "Check status of KubeOrch services",
-	Long:          `Check the status and health of running KubeOrch services`,
-	Args:          cobra.NoArgs,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE:          runStatus,
+	Use:   "status",
+	Short: "Check status of KubeOrch services",
+	Long:  `Check the status and health of running KubeOrch services`,
+	Args:  cobra.NoArgs,
+	RunE:  runStatus,
 }
 
 func addStatusFlags() {
