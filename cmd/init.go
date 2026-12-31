@@ -79,10 +79,10 @@ func runInit(cmd *cobra.Command, args []string) error {
 	useExistingCore := cmd.Flags().Changed("core-path")
 
 	if cloneUI && useExistingUI {
-		return fmt.Errorf("--fork-ui and --ui-path cannot be used together")
+		return usageErrorf("--fork-ui and --ui-path cannot be used together")
 	}
 	if cloneCore && useExistingCore {
-		return fmt.Errorf("--fork-core and --core-path cannot be used together")
+		return usageErrorf("--fork-core and --core-path cannot be used together")
 	}
 
 	if !cloneUI && !cloneCore && !useExistingUI && !useExistingCore {
@@ -417,7 +417,7 @@ func (setup *developmentSetup) printSummary() {
 
 func resolveExistingCheckout(projectPath, sourcePath, component, markerFile string) (string, error) {
 	if strings.TrimSpace(sourcePath) == "" {
-		return "", fmt.Errorf("--%s-path requires a directory", strings.ToLower(component))
+		return "", usageErrorf("--%s-path requires a directory", strings.ToLower(component))
 	}
 	if !filepath.IsAbs(sourcePath) {
 		sourcePath = filepath.Join(projectPath, sourcePath)
@@ -428,11 +428,11 @@ func resolveExistingCheckout(projectPath, sourcePath, component, markerFile stri
 	}
 	absPath = filepath.Clean(absPath)
 	if !dirExists(absPath) {
-		return "", fmt.Errorf("%s checkout does not exist or is not a directory: %s", component, absPath)
+		return "", usageErrorf("%s checkout does not exist or is not a directory: %s", component, absPath)
 	}
 	info, statErr := os.Stat(filepath.Join(absPath, markerFile))
 	if statErr != nil || info.IsDir() {
-		return "", fmt.Errorf("%s checkout at %s is missing %s", component, absPath, markerFile)
+		return "", usageErrorf("%s checkout at %s is missing %s", component, absPath, markerFile)
 	}
 	return absPath, nil
 }
@@ -496,7 +496,7 @@ func validateAndCheckDirs(checkUI, checkCore bool) error {
 
 	if checkUI {
 		if err := validateRepoFormat(forkUI); err != nil {
-			return fmt.Errorf("invalid UI repository: %w", err)
+			return usageErrorf("invalid UI repository: %w", err)
 		}
 		uiPath := filepath.Join(cwd, "ui")
 		if dirExists(uiPath) {
@@ -506,7 +506,7 @@ func validateAndCheckDirs(checkUI, checkCore bool) error {
 
 	if checkCore {
 		if err := validateRepoFormat(forkCore); err != nil {
-			return fmt.Errorf("invalid Core repository: %w", err)
+			return usageErrorf("invalid Core repository: %w", err)
 		}
 		corePath := filepath.Join(cwd, "core")
 		if dirExists(corePath) {
