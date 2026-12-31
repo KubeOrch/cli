@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -62,6 +64,8 @@ func (e *statusExitError) Error() string {
 func (e *statusExitError) ExitCode() int {
 	return e.code
 }
+
+func (*statusExitError) silentExit() {}
 
 var statusOutput string
 
@@ -132,7 +136,7 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	}
 
 	dockerCompose := getDockerComposeCommand()
-	states := composeServiceStates(commandContext, dockerCompose, composeFile, projectConfig.Path)
+	states, statesErr := composeServiceStates(commandContext, dockerCompose, composeFile, projectConfig.Path)
 
 	var psOutput string
 	if format == statusOutputText {
@@ -148,15 +152,22 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 	uiPort := configuredEnvironmentValue("KUBEORCH_UI_PORT", "3001")
 	mongoPort := configuredEnvironmentValue("KUBEORCH_MONGO_PORT", "27017")
 
-	report := evaluateStatus(commandContext, statusCheckFuncs{
-		composeStates: states,
-		coreURL:       "http://localhost:" + corePort + "/v1",
-		uiURL:         "http://localhost:" + uiPort + "/",
-		httpStatus:    checkHTTPStatus,
-		mongodbPing: func(ctx context.Context) (string, error) {
-			return runMongoPing(ctx, dockerCompose, composeFile, projectConfig.Path)
-		},
-	})
+	var report statusReport
+	if statesErr != nil {
+		report = composeInspectionFailureReport(statesErr)
+	} else {
+		report = evaluateStatus(commandContext, statusCheckFuncs{
+			composeStates: states,
+			coreLocal:     coreLocal,
+			uiLocal:       uiLocal,
+			coreURL:       "http://localhost:" + corePort + "/v1",
+			uiURL:         "http://localhost:" + uiPort + "/",
+			httpStatus:    checkHTTPStatus,
+			mongodbPing: func(ctx context.Context) (string, error) {
+				return runMongoPing(ctx, dockerCompose, composeFile, projectConfig.Path)
+			},
+		})
+	}
 
 	if format == statusOutputJSON {
 		if renderErr := renderStatusJSON(out, report); renderErr != nil {
@@ -171,19 +182,41 @@ func runStatus(cmd *cobra.Command, _ []string) error {
 //nolint:govet // Field order groups the endpoint settings together.
 type statusCheckFuncs struct {
 	composeStates map[string]string
+	coreLocal     bool
+	uiLocal       bool
 	coreURL       string
 	uiURL         string
 	httpStatus    func(context.Context, string) (int, error)
 	mongodbPing   func(context.Context) (string, error)
 }
 
+func composeInspectionFailureReport(err error) statusReport {
+	detail := fmt.Sprintf("failed to inspect compose services: %v", err)
+	services := []statusService{
+		{Name: coreHealthServiceName, State: statusUnhealthy, Detail: detail},
+		{Name: uiStatusServiceName, State: statusUnhealthy, Detail: detail},
+		{Name: mongodbStatusServiceName, State: statusUnhealthy, Detail: detail},
+	}
+	return statusReport{Overall: statusUnhealthy, Services: services}
+}
+
 func evaluateStatus(ctx context.Context, checks statusCheckFuncs) statusReport {
 	services := []statusService{
-		evaluateHTTPService(ctx, coreHealthServiceName, checks.coreURL, checks),
-		evaluateHTTPService(ctx, uiStatusServiceName, checks.uiURL, checks),
+		evaluateHTTPService(ctx, coreHealthServiceName, checks.coreURL, checks, !checks.coreLocal),
+		evaluateHTTPService(ctx, uiStatusServiceName, checks.uiURL, checks, !checks.uiLocal),
 		evaluateMongoDB(ctx, checks),
 	}
 	return statusReport{Overall: overallStatus(services), Services: services}
+}
+
+func isServiceNotListening(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "connection refused")
 }
 
 func evaluateHTTPService(
@@ -191,20 +224,30 @@ func evaluateHTTPService(
 	name string,
 	url string,
 	checks statusCheckFuncs,
+	dockerManaged bool,
 ) statusService {
-	containerState, tracked := checks.composeStates[name]
-	if tracked && containerState != composeStateRunning {
-		return statusService{
-			Name:   name,
-			State:  statusNotRunning,
-			Detail: fmt.Sprintf("container %s", containerState),
+	if dockerManaged {
+		containerState, tracked := checks.composeStates[name]
+		if !tracked {
+			return statusService{
+				Name:   name,
+				State:  statusNotRunning,
+				Detail: "container not found",
+			}
+		}
+		if containerState != composeStateRunning {
+			return statusService{
+				Name:   name,
+				State:  statusNotRunning,
+				Detail: fmt.Sprintf("container %s", containerState),
+			}
 		}
 	}
 
 	statusCode, err := checks.httpStatus(ctx, url)
 	switch {
 	case err != nil:
-		if tracked {
+		if dockerManaged || !isServiceNotListening(err) {
 			return statusService{Name: name, State: statusUnhealthy, Detail: err.Error()}
 		}
 		return statusService{Name: name, State: statusNotRunning, Detail: err.Error()}
@@ -222,7 +265,14 @@ func evaluateHTTPService(
 
 func evaluateMongoDB(ctx context.Context, checks statusCheckFuncs) statusService {
 	containerState, tracked := checks.composeStates[mongodbStatusServiceName]
-	if tracked && containerState != composeStateRunning {
+	if !tracked {
+		return statusService{
+			Name:   mongodbStatusServiceName,
+			State:  statusNotRunning,
+			Detail: "container not found",
+		}
+	}
+	if containerState != composeStateRunning {
 		return statusService{
 			Name:   mongodbStatusServiceName,
 			State:  statusNotRunning,
@@ -232,10 +282,7 @@ func evaluateMongoDB(ctx context.Context, checks statusCheckFuncs) statusService
 
 	output, err := checks.mongodbPing(ctx)
 	if err != nil {
-		if tracked {
-			return statusService{Name: mongodbStatusServiceName, State: statusUnhealthy, Detail: err.Error()}
-		}
-		return statusService{Name: mongodbStatusServiceName, State: statusNotRunning, Detail: err.Error()}
+		return statusService{Name: mongodbStatusServiceName, State: statusUnhealthy, Detail: err.Error()}
 	}
 	trimmed := strings.TrimSpace(output)
 	if strings.Contains(trimmed, "{ ok: 1 }") {
@@ -379,17 +426,17 @@ func composeServiceStates(
 	dockerCompose []string,
 	composeFile string,
 	projectPath string,
-) map[string]string {
+) (map[string]string, error) {
 	args := append([]string{}, dockerCompose...)
-	args = append(args, "-f", composeFile, "ps", "--format", "json")
+	args = append(args, "-f", composeFile, "ps", "--all", "--format", "json")
 	// #nosec G204 -- executable and compose path come from fixed local commands.
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = projectPath
 	output, err := command.Output()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return parseComposeServiceStates(output)
+	return parseComposeServiceStates(output), nil
 }
 
 func parseComposeServiceStates(output []byte) map[string]string {

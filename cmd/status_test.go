@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
+	"os/exec"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -223,5 +227,130 @@ func TestRenderStatusJSONIsMachineReadable(t *testing.T) {
 	}
 	if decoded.Overall != statusUnhealthy || len(decoded.Services) != 3 {
 		t.Fatalf("decoded report = %+v", decoded)
+	}
+}
+
+func TestEvaluateStatusDockerServiceWithoutContainerIsNotRunning(t *testing.T) {
+	coreProbed := false
+	report := evaluateStatus(context.Background(), statusCheckFuncs{
+		composeStates: map[string]string{
+			uiStatusServiceName:      composeStateRunning,
+			mongodbStatusServiceName: composeStateRunning,
+		},
+		coreURL: testCoreURL,
+		uiURL:   testUIURL,
+		httpStatus: func(_ context.Context, probeURL string) (int, error) {
+			if probeURL == testCoreURL {
+				coreProbed = true
+			}
+			return http.StatusOK, nil
+		},
+		mongodbPing: func(context.Context) (string, error) {
+			return "{ ok: 1 }", nil
+		},
+	})
+
+	if report.Overall != statusNotRunning || statusExitCode(report) != 2 {
+		t.Fatalf("overall = %q, exit = %d, want not_running and 2", report.Overall, statusExitCode(report))
+	}
+	if coreProbed {
+		t.Fatal("HTTP probe ran for a missing Docker-managed service")
+	}
+	byName := map[string]statusService{}
+	for _, service := range report.Services {
+		byName[service.Name] = service
+	}
+	if byName[coreHealthServiceName].State != statusNotRunning {
+		t.Fatalf("core = %+v, want not_running", byName[coreHealthServiceName])
+	}
+}
+
+func TestEvaluateStatusHostServiceTimeoutIsUnhealthy(t *testing.T) {
+	report := evaluateStatus(context.Background(), statusCheckFuncs{
+		composeStates: map[string]string{
+			uiStatusServiceName:      composeStateRunning,
+			mongodbStatusServiceName: composeStateRunning,
+		},
+		coreLocal: true,
+		coreURL:   testCoreURL,
+		uiURL:     testUIURL,
+		httpStatus: func(_ context.Context, probeURL string) (int, error) {
+			if probeURL == testCoreURL {
+				return 0, &url.Error{Op: "Get", URL: probeURL, Err: context.DeadlineExceeded}
+			}
+			return http.StatusOK, nil
+		},
+		mongodbPing: func(context.Context) (string, error) {
+			return "{ ok: 1 }", nil
+		},
+	})
+
+	if report.Overall != statusUnhealthy || statusExitCode(report) != 1 {
+		t.Fatalf("overall = %q, exit = %d, want unhealthy and 1", report.Overall, statusExitCode(report))
+	}
+	byName := map[string]statusService{}
+	for _, service := range report.Services {
+		byName[service.Name] = service
+	}
+	if byName[coreHealthServiceName].State != statusUnhealthy {
+		t.Fatalf("core = %+v, want unhealthy", byName[coreHealthServiceName])
+	}
+}
+
+func TestEvaluateStatusHostServiceConnectionRefusedIsNotRunning(t *testing.T) {
+	report := evaluateStatus(context.Background(), statusCheckFuncs{
+		composeStates: map[string]string{
+			uiStatusServiceName:      composeStateRunning,
+			mongodbStatusServiceName: composeStateRunning,
+		},
+		coreLocal: true,
+		coreURL:   testCoreURL,
+		uiURL:     testUIURL,
+		httpStatus: func(_ context.Context, probeURL string) (int, error) {
+			if probeURL == testCoreURL {
+				return 0, &url.Error{Op: "Get", URL: probeURL, Err: syscall.ECONNREFUSED}
+			}
+			return http.StatusOK, nil
+		},
+		mongodbPing: func(context.Context) (string, error) {
+			return "{ ok: 1 }", nil
+		},
+	})
+
+	if report.Overall != statusNotRunning || statusExitCode(report) != 2 {
+		t.Fatalf("overall = %q, exit = %d, want not_running and 2", report.Overall, statusExitCode(report))
+	}
+	byName := map[string]statusService{}
+	for _, service := range report.Services {
+		byName[service.Name] = service
+	}
+	if byName[coreHealthServiceName].State != statusNotRunning {
+		t.Fatalf("core = %+v, want not_running", byName[coreHealthServiceName])
+	}
+}
+
+func TestComposeInspectionFailureReport(t *testing.T) {
+	inspectionErr := errors.New("compose ps exited 7")
+	report := composeInspectionFailureReport(inspectionErr)
+	if report.Overall != statusUnhealthy || statusExitCode(report) != 1 {
+		t.Fatalf("overall = %q, exit = %d, want unhealthy and 1", report.Overall, statusExitCode(report))
+	}
+	for _, service := range report.Services {
+		if service.State != statusUnhealthy {
+			t.Fatalf("%s state = %q, want unhealthy", service.Name, service.State)
+		}
+		if !strings.Contains(service.Detail, "compose ps exited 7") {
+			t.Fatalf("%s detail = %q, missing inspection error", service.Name, service.Detail)
+		}
+	}
+}
+
+func TestSilentExitOnlyMatchesCommandStatus(t *testing.T) {
+	wrappedExecErr := fmt.Errorf("failed to check service status: %w", &exec.ExitError{})
+	if code, ok := silentExitCode(wrappedExecErr); ok {
+		t.Fatalf("wrapped exec.ExitError treated as silent status exit with code %d", code)
+	}
+	if code, ok := silentExitCode(&statusExitError{state: statusNotRunning, code: 2}); !ok || code != 2 {
+		t.Fatalf("statusExitError = (%d, %v), want (2, true)", code, ok)
 	}
 }

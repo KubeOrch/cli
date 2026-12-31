@@ -27,11 +27,23 @@ It helps developers:
 	Version: fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, buildDate),
 }
 
+type silentExitCoder interface {
+	ExitCode() int
+	silentExit()
+}
+
+func silentExitCode(err error) (int, bool) {
+	var exitCoder silentExitCoder
+	if errors.As(err, &exitCoder) {
+		return exitCoder.ExitCode(), true
+	}
+	return 0, false
+}
+
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		var exitCoder interface{ ExitCode() int }
-		if errors.As(err, &exitCoder) {
-			os.Exit(exitCoder.ExitCode())
+		if code, ok := silentExitCode(err); ok {
+			os.Exit(code)
 		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
