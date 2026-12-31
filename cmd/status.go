@@ -213,7 +213,7 @@ func isServiceNotListening(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061)) {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "connection refused")

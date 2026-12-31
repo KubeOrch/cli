@@ -330,6 +330,17 @@ func TestEvaluateStatusHostServiceConnectionRefusedIsNotRunning(t *testing.T) {
 	}
 }
 
+func TestIsServiceNotListeningWindowsConnectionRefused(t *testing.T) {
+	err := fmt.Errorf("dial tcp 127.0.0.1:3000: %w", syscall.Errno(10061))
+	if !isServiceNotListening(err) {
+		t.Fatalf("isServiceNotListening(%v) = false, want true", err)
+	}
+	timeout := &url.Error{Op: "Get", URL: testCoreURL, Err: context.DeadlineExceeded}
+	if isServiceNotListening(timeout) {
+		t.Fatalf("isServiceNotListening(%v) = true, want false", timeout)
+	}
+}
+
 func TestComposeInspectionFailureReport(t *testing.T) {
 	inspectionErr := errors.New("compose ps exited 7")
 	report := composeInspectionFailureReport(inspectionErr)

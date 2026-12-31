@@ -197,11 +197,15 @@ services:
 			`echo NAME                  STATUS    PORTS`)
 	} else {
 		mockScript := `#!/bin/sh
-if [ "$1" = "compose" ]; then
+if [ "$1" = "compose" ] && [ "$2" = "version" ]; then
 	echo "Docker Compose version v2.20.0"
-elif [ "$2" = "-f" ]; then
+elif [ "$1" = "compose" ] && [ "$4" = "ps" ] && [ "$5" = "--all" ]; then
+	echo '[{"Service":"mongodb","State":"running"}]'
+elif [ "$1" = "compose" ] && [ "$4" = "ps" ]; then
 	echo "NAME                  STATUS    PORTS"
 	echo "kubeorchestra-postgres  running   5432/tcp"
+elif [ "$1" = "compose" ] && [ "$4" = "exec" ]; then
+	echo "{ ok: 1 }"
 fi
 `
 		os.WriteFile(
@@ -222,6 +226,10 @@ fi
 		assert.Equal(s.T(), 2, exitErr.ExitCode())
 	}
 	assert.Contains(s.T(), output, "checking kubeorchestra services")
+	if runtime.GOOS != "windows" {
+		assert.Contains(s.T(), output, "mongodb is healthy and accepting connections")
+		assert.Contains(s.T(), output, "core is not running")
+	}
 }
 
 func (s *CommandTestSuite) TestExecWithInvalidService() {
