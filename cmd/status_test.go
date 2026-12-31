@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	testCoreURL = "http://core.test"
-	testUIURL   = "http://ui.test"
-	testExited  = "exited"
-	testPaused  = "paused"
+	testCoreURL     = "http://core.test"
+	testUIURL       = "http://ui.test"
+	testExited      = "exited"
+	testPaused      = "paused"
+	mongoOKResponse = "{ ok: 1 }"
 )
 
 //nolint:govet // Field order keeps each table case readable.
@@ -79,7 +80,7 @@ func TestEvaluateStatusHealthy(t *testing.T) {
 			return http.StatusOK, nil
 		},
 		mongodbPing: func(context.Context) (string, error) {
-			return "{ ok: 1 }\n", nil
+			return mongoOKResponse + "\n", nil
 		},
 	})
 
@@ -246,7 +247,7 @@ func TestEvaluateStatusDockerServiceWithoutContainerIsNotRunning(t *testing.T) {
 			return http.StatusOK, nil
 		},
 		mongodbPing: func(context.Context) (string, error) {
-			return "{ ok: 1 }", nil
+			return mongoOKResponse, nil
 		},
 	})
 
@@ -281,7 +282,7 @@ func TestEvaluateStatusHostServiceTimeoutIsUnhealthy(t *testing.T) {
 			return http.StatusOK, nil
 		},
 		mongodbPing: func(context.Context) (string, error) {
-			return "{ ok: 1 }", nil
+			return mongoOKResponse, nil
 		},
 	})
 
@@ -313,7 +314,7 @@ func TestEvaluateStatusHostServiceConnectionRefusedIsNotRunning(t *testing.T) {
 			return http.StatusOK, nil
 		},
 		mongodbPing: func(context.Context) (string, error) {
-			return "{ ok: 1 }", nil
+			return mongoOKResponse, nil
 		},
 	})
 

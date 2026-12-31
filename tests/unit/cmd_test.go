@@ -219,7 +219,7 @@ fi
 	exitErr, ok := err.(interface{ ExitCode() int })
 	assert.True(s.T(), ok)
 	if ok {
-		assert.Equal(s.T(), 1, exitErr.ExitCode())
+		assert.Equal(s.T(), 2, exitErr.ExitCode())
 	}
 	assert.Contains(s.T(), output, "checking kubeorchestra services")
 }
