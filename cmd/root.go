@@ -39,6 +39,19 @@ func usageErrorf(format string, args ...any) error {
 
 var wrappedRunEs = map[*cobra.Command]bool{}
 
+type silentExitCoder interface {
+	ExitCode() int
+	silentExit()
+}
+
+func silentExitCode(err error) (int, bool) {
+	var exitCoder silentExitCoder
+	if errors.As(err, &exitCoder) {
+		return exitCoder.ExitCode(), true
+	}
+	return 0, false
+}
+
 var (
 	version   = "dev"
 	commit    = "none"
@@ -75,6 +88,9 @@ func wrapRunEs(command *cobra.Command) {
 		if errors.As(err, &invalidInput) {
 			return err
 		}
+		if _, ok := silentExitCode(err); ok {
+			return err
+		}
 		return &runtimeError{err: err}
 	}
 	wrappedRunEs[command] = true
@@ -89,6 +105,9 @@ func execute(args []string, stdout, stderr io.Writer) int {
 	executed, err := rootCmd.ExecuteC()
 	if err == nil {
 		return 0
+	}
+	if code, ok := silentExitCode(err); ok {
+		return code
 	}
 
 	fmt.Fprintln(stderr, err)

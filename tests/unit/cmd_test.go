@@ -1,6 +1,8 @@
 package unit
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -190,31 +192,111 @@ services:
 		[]byte(composeContent), 0644,
 	)
 
+	binDir := filepath.Join(s.tempDir, "bin")
+	os.MkdirAll(binDir, 0755)
 	if runtime.GOOS == "windows" {
-		helpers.CreateMockCommand(s.T(), s.tempDir, "docker",
+		helpers.CreateMockCommand(s.T(), binDir, "docker",
 			`echo NAME                  STATUS    PORTS`)
 	} else {
 		mockScript := `#!/bin/sh
-if [ "$1" = "compose" ]; then
+if [ "$1" = "compose" ] && [ "$2" = "version" ]; then
 	echo "Docker Compose version v2.20.0"
-elif [ "$2" = "-f" ]; then
+elif [ "$1" = "compose" ] && [ "$4" = "ps" ] && [ "$5" = "--all" ]; then
+	echo '[{"Service":"mongodb","State":"running"}]'
+elif [ "$1" = "compose" ] && [ "$4" = "ps" ]; then
 	echo "NAME                  STATUS    PORTS"
 	echo "kubeorchestra-postgres  running   5432/tcp"
+elif [ "$1" = "compose" ] && [ "$4" = "exec" ]; then
+	echo "{ ok: 1 }"
 fi
 `
 		os.WriteFile(
-			filepath.Join(s.tempDir, "docker"),
+			filepath.Join(binDir, "docker"),
 			[]byte(mockScript), 0755,
 		)
 	}
 
-	helpers.MockPATH(s.tempDir)
+	helpers.MockPATH(binDir)
 
 	rootCmd := cmd.GetRootCommand()
 	output, err := cmd.ExecuteCommandC(rootCmd, "status")
 
-	assert.NoError(s.T(), err)
+	assert.Error(s.T(), err)
+	exitErr, ok := err.(interface{ ExitCode() int })
+	assert.True(s.T(), ok)
+	if ok {
+		assert.Equal(s.T(), 2, exitErr.ExitCode())
+	}
 	assert.Contains(s.T(), output, "checking kubeorchestra services")
+	if runtime.GOOS != "windows" {
+		assert.Contains(s.T(), output, "mongodb is healthy and accepting connections")
+		assert.Contains(s.T(), output, "core is not running")
+	}
+}
+
+func (s *CommandTestSuite) TestStatusCommandJSON() {
+	config := &cmd.OrchConfig{
+		CurrentProject: s.tempDir,
+		Projects: map[string]*cmd.ProjectConfig{
+			s.tempDir: {
+				Path: s.tempDir,
+				Mode: "production",
+			},
+		},
+	}
+	err := cmd.SaveConfig(config)
+	assert.NoError(s.T(), err)
+
+	os.MkdirAll(filepath.Join(s.tempDir, ".kubeorch"), 0755)
+	os.WriteFile(
+		filepath.Join(s.tempDir, ".kubeorch/project.json"),
+		[]byte(`{"version":1,"mode":"production"}`),
+		0644,
+	)
+	os.MkdirAll(filepath.Join(s.tempDir, "docker"), 0755)
+	os.WriteFile(
+		filepath.Join(s.tempDir, "docker/docker-compose.prod.yml"),
+		[]byte("services:\n  core:\n    image: ghcr.io/kubeorch/core:latest\n"),
+		0644,
+	)
+
+	binDir := filepath.Join(s.tempDir, "bin")
+	os.MkdirAll(binDir, 0755)
+	if runtime.GOOS == "windows" {
+		helpers.CreateMockCommand(s.T(), binDir, "docker",
+			`echo [{"Service":"mongodb","State":"running"}]`)
+	} else {
+		mockScript := `#!/bin/sh
+if [ "$1" = "compose" ] && [ "$4" = "ps" ] && [ "$5" = "--all" ]; then
+	echo '[{"Service":"mongodb","State":"running"}]'
+elif [ "$1" = "compose" ] && [ "$4" = "exec" ]; then
+	echo "{ ok: 1 }"
+fi
+`
+		os.WriteFile(filepath.Join(binDir, "docker"), []byte(mockScript), 0755)
+	}
+
+	helpers.MockPATH(binDir)
+
+	rootCmd := cmd.GetRootCommand()
+	output, err := cmd.ExecuteCommandC(rootCmd, "status", "--output", "json")
+
+	assert.Error(s.T(), err)
+	exitErr, ok := err.(interface{ ExitCode() int })
+	assert.True(s.T(), ok)
+	if ok {
+		assert.Equal(s.T(), 2, exitErr.ExitCode())
+	}
+
+	var report map[string]any
+	decoder := json.NewDecoder(strings.NewReader(output))
+	assert.NoError(s.T(), decoder.Decode(&report))
+	assert.Equal(s.T(), "not_running", report["overall"])
+	services, ok := report["services"].([]any)
+	assert.True(s.T(), ok)
+	assert.Len(s.T(), services, 3)
+	var trailing any
+	assert.Equal(s.T(), io.EOF, decoder.Decode(&trailing))
 }
 
 func (s *CommandTestSuite) TestExecWithInvalidService() {
