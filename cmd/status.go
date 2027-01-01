@@ -433,7 +433,7 @@ func composeServiceStates(
 	command.Dir = projectPath
 	output, err := command.Output()
 	if err != nil {
-		return nil, err
+		return nil, withCommandStderr(err)
 	}
 	return parseComposeServiceStates(output), nil
 }
@@ -532,5 +532,15 @@ func runMongoPing(
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = projectPath
 	output, err := command.Output()
-	return string(output), err
+	return string(output), withCommandStderr(err)
+}
+
+func withCommandStderr(err error) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if text := strings.TrimSpace(string(exitErr.Stderr)); text != "" {
+			return fmt.Errorf("%w: %s", err, text)
+		}
+	}
+	return err
 }
